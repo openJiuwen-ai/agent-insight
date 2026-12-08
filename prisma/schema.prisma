@@ -128,6 +128,16 @@ model Execution {
   // 结构见 src/lib/fleet/call-stats.ts / design/platform/fleet-dashboard-tier-b-preparse-risk.md)。
   callStats                String?
 
+  // --- 归一化 Trace 生命周期信号（持久化，供列表状态与 SQL 筛选共用同一判定）---
+  // 三者由 adapter 在聚合时给出，必须落库：读路径不能只看 Session.endTime，
+  // 否则「本轮失败」和「本轮未收尾」这两个事实会在持久化层被丢掉，列表永远显示上一轮的 success。
+  // traceStatus: 'running' | 'success' | 'failed' | 'timed_out' | null
+  // traceCompletedAt: 本轮真实结束时刻（未收尾为 null），同时作为 Session.endTime 的来源
+  // traceStatusReason: 判定依据（root-span-error / missing-completion-signal / session-ended ...）
+  traceStatus              String?
+  traceCompletedAt         DateTime?
+  traceStatusReason        String?
+
   // --- 多 Agent 拆分字段 ---
   // 一次主 agent 的 trace 会被拆成 1 条 root execution + N 条 sub-agent execution，
   // 父子靠 parentExecutionId 串，整棵树共享 rootExecutionId。

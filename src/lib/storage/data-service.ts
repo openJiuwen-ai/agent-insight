@@ -1512,6 +1512,10 @@ export const LIGHT_EXECUTION_SELECT: Record<string, boolean> = {
     timestamp: true, lastIngestedAt: true, model: true, clientId: true, hostIp: true, hostName: true, observedIp: true, agentName: true, agentId: true, skill: true, skills: true, invokedSkills: true,
     isSkillCorrect: true, isAnswerCorrect: true, answerScore: true, skillScore: true, judgmentReason: true,
     failures: true, skillIssues: true, skillVersion: true, label: true, user: true, skillTriggerRate: true,
+    // 生命周期信号是轻量列表的必需列：列表状态由 getTraceLifecycle 判定，而它必须拿到持久化的
+    // traceStatus 才能把「失败但无完成时间」判成 failed。漏在这里 = 只有 heavy 路径对，
+    // 前端走 fields=light 时状态又被洗回 success（第 5 轮评审 P2-1）。
+    traceStatus: true, traceCompletedAt: true, traceStatusReason: true,
     parentExecutionId: true, rootExecutionId: true, agentSessionId: true, subagentType: true,
     subagentName: true, isSubagent: true, observedAgents: true,
     // 排除: finalResult(大字段,轻量模式的核心), evaluations(关系)
@@ -1828,6 +1832,11 @@ async function hydrateAndNormalizeBatch(
             cache_creation_input_tokens: r.cacheCreationInputTokens ?? undefined,
             max_single_call_tokens: r.maxSingleCallTokens ?? undefined,
             reasoning_tokens: r.reasoningTokens ?? undefined,
+            // 持久化的生命周期信号必须读出来，否则 getTraceLifecycle 只能靠 Session.endTime 推断，
+            // 「失败但无完成时间」的 trace 又会被洗成 success（第 5 轮评审 P2-1 的根因）。
+            trace_status: r.traceStatus ?? undefined,
+            trace_completed_at: r.traceCompletedAt?.toISOString?.() ?? undefined,
+            trace_status_reason: r.traceStatusReason ?? undefined,
             expected_skill_version: r.expectedSkillVersion ?? null,
             skill_trigger_rate: r.skillTriggerRate ?? null,
             context_window_pct: (r.maxSingleCallTokens != null && cwResult)
@@ -2444,6 +2453,9 @@ async function saveExecutionRecordInternal(data: ExecutionRecord, options?: { re
             cache_read_input_tokens: dbRecord.cacheReadInputTokens ?? undefined,
             cache_creation_input_tokens: dbRecord.cacheCreationInputTokens ?? undefined,
             max_single_call_tokens: dbRecord.maxSingleCallTokens ?? undefined,
+            trace_status: dbRecord.traceStatus ?? undefined,
+            trace_completed_at: dbRecord.traceCompletedAt?.toISOString?.() ?? undefined,
+            trace_status_reason: dbRecord.traceStatusReason ?? undefined,
         };
     }
 
@@ -2922,6 +2934,52 @@ async function saveExecutionRecordInternal(data: ExecutionRecord, options?: { re
         : null;
     const previousReceivedAt = dbRecord?.lastIngestedAt ? new Date(dbRecord.lastIngestedAt).getTime() : 0;
     const lastIngestedAt = receivedAt ? new Date(Math.max(previousReceivedAt, receivedAt.getTime())) : dbRecord?.lastIngestedAt ?? null;
+
+    // --- 归一化生命周期判定：write 侧与 read 侧必须同源 ---
+    const explicitTraceStartedAt = targetRecord.trace_started_at
+        ? new Date(targetRecord.trace_started_at)
+        : null;
+    const hasExplicitTraceStart = explicitTraceStartedAt != null
+        && Number.isFinite(explicitTraceStartedAt.getTime());
+    const explicitTraceCompletedAt = targetRecord.trace_completed_at
+        ? new Date(targetRecord.trace_completed_at)
+        : null;
+    const hasExplicitTraceCompletion = explicitTraceCompletedAt != null
+        && Number.isFinite(explicitTraceCompletedAt.getTime());
+    const inferredHermesTraceCompletedAt = !hasExplicitTraceCompletion
+        && targetRecord.framework === 'hermes'
+        && typeof targetRecord.final_result === 'string'
+        && targetRecord.final_result.trim()
+        ? inferTraceCompletionFromInteractions(mergedInteractionsForSession)
+        : null;
+    const traceCompletedAtForSession = hasExplicitTraceCompletion
+        ? explicitTraceCompletedAt
+        : inferredHermesTraceCompletedAt;
+    if (!hasExplicitTraceCompletion && inferredHermesTraceCompletedAt) {
+        targetRecord.trace_completed_at = inferredHermesTraceCompletedAt;
+    }
+    const hasTraceCompletion = traceCompletedAtForSession != null
+        && Number.isFinite(traceCompletedAtForSession.getTime())
+        && (!hasExplicitTraceStart || traceCompletedAtForSession.getTime() >= explicitTraceStartedAt.getTime());
+
+    // 上一轮已把 endTime 写进 Session，本轮却明确「还没收尾」—— adapter 只对
+    // workbuddy 的 JSONL 中断轮次写 trace_status='running' 且不写完成时间。
+    // 这种情况必须把旧的完成时间清掉，否则 lifecycle 会继续按上一轮的 endTime 判 success。
+    // 只用「明确未完成」作判据，不用「没有完成时间」—— 后者包含大量尚未收尾的正常 trace，
+    // 清掉它们的历史 endTime 会误伤已完成会话。
+    const retractsSessionCompletion = !hasTraceCompletion
+        && String(targetRecord.trace_status ?? targetRecord.traceStatus ?? '').toLowerCase() === 'running';
+
+    // 持久化归一化生命周期：先把 adapter 给出的原始信号收敛成落库口径，
+    // 之后 Session.endTime、Execution.traceStatus、SQL 筛选三者都从这一个结果派生，
+    // 避免「聚合说 failed、API 说 success、按 failed 又筛不到」的三方不一致。
+    // 关键点：failed 必须落库 —— 它不携带完成时间之外的信号，只靠 Session.endTime 无法还原。
+    const rawTraceStatus = String(targetRecord.trace_status ?? targetRecord.traceStatus ?? '').toLowerCase();
+    const persistedTraceStatus = ['failed', 'running', 'success', 'timed_out'].includes(rawTraceStatus)
+        ? rawTraceStatus
+        : hasTraceCompletion ? 'success' : null;
+    const persistedTraceCompletedAt = hasTraceCompletion ? traceCompletedAtForSession : null;
+
     finishPreparation();
     await timeTraceStage('execution-upsert', () => db.upsertExecution({
         where: { id: recordId },
@@ -2968,6 +3026,9 @@ async function saveExecutionRecordInternal(data: ExecutionRecord, options?: { re
             maxSingleCallTokens: targetRecord.max_single_call_tokens,
             reasoningTokens: targetRecord.reasoning_tokens,
             observedAgents: observedAgentsJson,
+            traceStatus: persistedTraceStatus,
+            traceCompletedAt: persistedTraceCompletedAt,
+            traceStatusReason: targetRecord.trace_status_reason ?? null,
         },
         update: {
             taskId: targetRecord.task_id,
@@ -3011,6 +3072,10 @@ async function saveExecutionRecordInternal(data: ExecutionRecord, options?: { re
             maxSingleCallTokens: targetRecord.max_single_call_tokens,
             reasoningTokens: targetRecord.reasoning_tokens,
             observedAgents: observedAgentsJson,
+            // 生命周期信号落库：读路径与 SQL 筛选都从这三列取，不再只看 Session.endTime。
+            traceStatus: persistedTraceStatus,
+            traceCompletedAt: persistedTraceCompletedAt,
+            traceStatusReason: targetRecord.trace_status_reason ?? null,
         }
     }));
     traceTimingEvent('execution-written', { executionId: recordId, existingBeforeSave: Boolean(dbRecord) });
@@ -3104,32 +3169,6 @@ async function saveExecutionRecordInternal(data: ExecutionRecord, options?: { re
         console.warn(`[Data-Service] normalize legacy Codex session history failed user=${targetRecord.user}:`, e);
     }
 
-    const explicitTraceStartedAt = targetRecord.trace_started_at
-        ? new Date(targetRecord.trace_started_at)
-        : null;
-    const hasExplicitTraceStart = explicitTraceStartedAt != null
-        && Number.isFinite(explicitTraceStartedAt.getTime());
-    const explicitTraceCompletedAt = targetRecord.trace_completed_at
-        ? new Date(targetRecord.trace_completed_at)
-        : null;
-    const hasExplicitTraceCompletion = explicitTraceCompletedAt != null
-        && Number.isFinite(explicitTraceCompletedAt.getTime());
-    const inferredHermesTraceCompletedAt = !hasExplicitTraceCompletion
-        && targetRecord.framework === 'hermes'
-        && typeof targetRecord.final_result === 'string'
-        && targetRecord.final_result.trim()
-        ? inferTraceCompletionFromInteractions(mergedInteractionsForSession)
-        : null;
-    const traceCompletedAtForSession = hasExplicitTraceCompletion
-        ? explicitTraceCompletedAt
-        : inferredHermesTraceCompletedAt;
-    if (!hasExplicitTraceCompletion && inferredHermesTraceCompletedAt) {
-        targetRecord.trace_completed_at = inferredHermesTraceCompletedAt;
-    }
-    const hasTraceCompletion = traceCompletedAtForSession != null
-        && Number.isFinite(traceCompletedAtForSession.getTime())
-        && (!hasExplicitTraceStart || traceCompletedAtForSession.getTime() >= explicitTraceStartedAt.getTime());
-
     finishPostExecution();
     const finishSession = beginTraceStage('session-save');
     if (targetRecord.task_id && mergedInteractionsForSession) {
@@ -3147,6 +3186,10 @@ async function saveExecutionRecordInternal(data: ExecutionRecord, options?: { re
             targetRecord.langfuseTraceNodes = mergeLangfuseTraceNodes(existingNodes, targetRecord.langfuseTraceNodes);
             langfuseTraceNodesJson = JSON.stringify(targetRecord.langfuseTraceNodes);
         }
+        // Session.endTime 是「整个会话已完成」的唯一持久化信号，读路径(getTraceLifecycle)只看它。
+        // 因此它必须跟着「最新一轮」走：最新一轮已收尾就写完成时间，最新一轮还没收尾就必须清掉，
+        // 否则上一轮留下的 endTime 会一直让会话显示为已完成，读路径看不到本轮其实还在跑/已中断。
+        const clearsStaleSessionCompletion = retractsSessionCompletion && !!targetRecord.task_id;
         await timeTraceStage('session-upsert', () => db.upsertSession(
             targetRecord.task_id!,
             {
@@ -3159,6 +3202,7 @@ async function saveExecutionRecordInternal(data: ExecutionRecord, options?: { re
                 ...(langfuseTraceNodesJson !== undefined ? { langfuseTraceNodes: langfuseTraceNodesJson } : {}),
                 ...(hasExplicitTraceStart ? { startTime: explicitTraceStartedAt } : {}),
                 ...(hasTraceCompletion ? { endTime: traceCompletedAtForSession } : {}),
+                ...(clearsStaleSessionCompletion ? { endTime: null } : {}),
             },
             {
                 query: targetRecord.query,
@@ -3168,6 +3212,8 @@ async function saveExecutionRecordInternal(data: ExecutionRecord, options?: { re
                 interactions: JSON.stringify(mergedInteractionsForSession),
                 ...(langfuseTraceNodesJson !== undefined ? { langfuseTraceNodes: langfuseTraceNodesJson } : {}),
                 ...(hasExplicitTraceStart ? { startTime: explicitTraceStartedAt } : {}),
+                // 显式 null 才会覆盖旧值；undefined 会被 upsertSession 过滤掉，旧 endTime 就留下了。
+                ...(clearsStaleSessionCompletion ? { endTime: null } : {}),
             }
         ));
         if (hasTraceCompletion) {
