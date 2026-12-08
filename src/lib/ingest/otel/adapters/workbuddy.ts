@@ -125,6 +125,20 @@ export function aggregateWorkBuddyOtelTraceEvents(
     return type === 'function' || (!type && event.kind === 'tool');
   });
 
+  // 同一 session 可能包含多轮 trace（JSONL 补采/中断替换），按 traceId 分组后取最新一轮
+  // 决定会话级状态，避免旧的中断 trace 把整体会话拖成 running。
+  const tracesById = new Map<string, OtelTraceEvent[]>();
+  for (const event of ordered) {
+    const id = String(event.traceId || event.spanId || '_');
+    if (!tracesById.has(id)) tracesById.set(id, []);
+    tracesById.get(id)!.push(event);
+  }
+  const perTraceRoots = [...tracesById.values()]
+    .map((events) => events.find((event) => spanType(event) === 'workflow'))
+    .filter((root): root is OtelTraceEvent => !!root);
+  const latestRoot = perTraceRoots.length
+    ? perTraceRoots.reduce((a, b) => ((a.startTimeMs || 0) >= (b.startTimeMs || 0) ? a : b))
+    : undefined;
   const firstRoot = rootEvents[0];
   const firstEvent = firstRoot || ordered[0];
   const rootStarted = firstEvent.startTimeMs || Date.parse(firstEvent.receivedAt) || Date.now();
@@ -253,7 +267,15 @@ export function aggregateWorkBuddyOtelTraceEvents(
 
   // WorkBuddy 的 trace 文件是「一次 workflow 完整写完才落盘」，采集到即代表该轮已结束。
   // 设 trace_completed_at / trace_status，界面「执行状态」才会从「执行中」变为「已完成」。
+  // 多轮场景下以最新一轮为准。
   const lastEnd = Math.max(rootStarted, ...ordered.map((event) => eventEndMs(event)));
+  // 例外：5.12+ 的 JSONL 是追加写入的事件流，采集端在「陈旧但未见 trace_end」时会按中断
+  // 上报，并用 workbuddy.trace.complete=false 标记。此时不能补 trace_completed_at，
+  // 否则 getTraceLifecycle 见到 completedAt 就判 success，把截断数据洗成「已完成」。
+  const latestTraceIncomplete = latestRoot?.attributes?.['workbuddy.trace.complete'] === false;
+  const latestRootStatus = String(latestRoot?.attributes?.['workbuddy.trace.status'] || '').toLowerCase();
+  const latestRootError = latestRootStatus === 'error' || latestRootStatus === 'failed';
+  // 历史轮次不影响当前会话级状态：只要最新一轮完整，会话就已完成；最新一轮失败则判失败。
 
   return {
     task_id: sessionId,
@@ -274,8 +296,10 @@ export function aggregateWorkBuddyOtelTraceEvents(
     final_result: finalResult,
     timestamp: new Date(rootStarted),
     trace_started_at: new Date(rootStarted),
-    trace_completed_at: new Date(lastEnd),
-    trace_status: 'success',
+    // 未收尾的 trace 不写完成时间与 success，交给 lifecycle 按「无完成信号」判 running，
+    // 超时后自然转为 timed_out，如实反映「无声中断」。
+    trace_completed_at: latestTraceIncomplete ? null : new Date(lastEnd),
+    trace_status: latestTraceIncomplete ? 'running' : latestRootError ? 'failed' : 'success',
     label: agentName,
     // normalizeOtlpTraces 已用认证 API-key 归属覆盖客户端属性；此处保留其结果。
     user: firstEvent.user || 'anonymous',

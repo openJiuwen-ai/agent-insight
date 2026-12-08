@@ -526,8 +526,11 @@ export async function GET(request: Request) {
         const lastEval = recordTaskId ? lastEvalByTaskId.get(recordTaskId) : null;
         const last_eval_status = lastEval?.status ?? null;
         const last_eval_error = lastEval?.errorMessage ?? null;
+        // 完成时间的口径必须与 SQL 侧完全一致：SQL 用 COALESCE(traceCompletedAt, Session.endTime)，
+        // 这里也必须先看记录自身的 traceCompletedAt。只取 Session.endTime 会让「记录有完成时间、
+        // 但会话行缺失/未写」的数据在读路径判成 running，而筛选判成 success。
         const baseTraceLifecycle = getTraceLifecycle(
-            recordTaskId ? sessionEndByTaskId.get(recordTaskId) : null,
+            record.trace_completed_at ?? (recordTaskId ? sessionEndByTaskId.get(recordTaskId) : null),
             record,
             lifecycleNow,
         );

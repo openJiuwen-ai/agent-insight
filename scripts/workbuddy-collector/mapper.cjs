@@ -232,6 +232,16 @@ function mapWorkBuddyTrace(traceDoc, enrichment) {
     rootAttributes["input.value"] = userPrompt;
     rootAttributes["gen_ai.prompt"] = userPrompt;
   }
+  // 把 trace 级状态写到 attribute，adapter/aggregator 在 OTLP 往返后仍可读取。
+  // event.status 不是 OtelTraceEvent 的正式字段，OTLP 转换会丢失，因此额外落属性。
+  const traceStatus = trace.status === "error" ? "error" : trace.status === "running" ? "running" : "ok";
+  rootAttributes["workbuddy.trace.status"] = traceStatus;
+  // JSONL 事件流没收到 trace_end（采集端在陈旧阈值后按中断上报）时，必须把「未收尾」
+  // 这个事实传到下游：否则 adapter 会无条件写 trace_completed_at/trace_status=success，
+  // 平台 lifecycle 据此把截断数据判成「已完成」，评审指出的误导依旧存在。
+  if (traceDoc && traceDoc.complete === false) {
+    rootAttributes["workbuddy.trace.complete"] = false;
+  }
   events.push({
     sessionId,
     traceId,
@@ -239,7 +249,9 @@ function mapWorkBuddyTrace(traceDoc, enrichment) {
     kind: "chain",
     name: asText(trace.name) || "Agent workflow",
     input: userPrompt,
-    status: trace.status === "error" ? "error" : "ok",
+    // 不能简单二值化：collector 对未收尾的 trace 保留 "running"，这里若收敛成 "ok"
+    // 就等于在 mapper 层又把截断数据洗成成功，adapter 的 trace_status 也跟着错。
+    status: trace.status === "error" ? "error" : trace.status === "running" ? "running" : "ok",
     startTimeMs: traceStart,
     endTimeMs: traceEnd,
     attributes: rootAttributes,

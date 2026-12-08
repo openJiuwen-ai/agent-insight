@@ -115,20 +115,30 @@ function timestampMs(value: Prisma.Sql): Prisma.Sql {
 
 const taskKey = Prisma.sql`COALESCE(NULLIF(e."taskId", ''), e.id)`;
 const from = Prisma.sql`FROM "Execution" e LEFT JOIN "Session" s ON s."taskId" = ${taskKey}`;
-const completedAt = timestampMs(Prisma.sql`s."endTime"`);
+const completedAt = timestampMs(Prisma.sql`COALESCE(e."traceCompletedAt", s."endTime")`);
 const failed = Prisma.sql`EXISTS (
     SELECT 1 FROM json_each(CASE WHEN json_valid(e.failures) THEN
         CASE WHEN json_type(e.failures) = 'array' THEN e.failures ELSE '[]' END ELSE '[]' END) failure
     WHERE json_extract(CASE WHEN failure.type = 'object' THEN failure.value ELSE '{}' END, '$.failure_type') = 'goal_plus_pi_session_failed'
        OR (e.framework IN ('actrail', 'mcts-xgovernor') AND json_extract(CASE WHEN failure.type = 'object' THEN failure.value ELSE '{}' END, '$.failure_type') = 'agent-process-exit')
        OR (e.framework = 'opencode' AND json_extract(CASE WHEN failure.type = 'object' THEN failure.value ELSE '{}' END, '$.failure_type') = 'opencode-session-error')
+       OR (e.framework = 'workbuddy' AND json_extract(CASE WHEN failure.type = 'object' THEN failure.value ELSE '{}' END, '$.failure_type') = 'workbuddy-root-span-error')
 )`;
+// 已持久化的归一化状态（adapter 写入）。它承载两类时间推断还原不出的信息：
+// 「失败但无完成时间」、以及「本轮明确未收尾」。判定顺序必须与 getTraceLifecycle 逐条对齐：
+// 有完成时间时 failures 信号仍然优先（actrail 的 agent-process-exit 就只存在于 failures，
+// 若让 persisted 的 success 抢先，按 failed 会筛不到），无完成时间时只有 failed 覆盖时间推断
+// （running 仍受不活跃超时支配，与 TS 侧一致）—— 两套口径不同源就会再次出现
+// 「列表说 failed、按 failed 筛不到」。
+const persistedStatus = Prisma.sql`NULLIF(e."traceStatus", '')`;
 
 function lifecycle(now: number): Prisma.Sql {
     const received = timestampMs(Prisma.sql`e."lastIngestedAt"`);
     const created = timestampMs(Prisma.sql`e.timestamp`);
     const latest = Prisma.sql`CASE WHEN ${received} > 0 THEN ${received} WHEN ${created} > 0 THEN ${created} ELSE NULL END`;
-    return Prisma.sql`(CASE WHEN ${completedAt} > 0 THEN CASE WHEN ${failed} THEN 'failed' ELSE 'success' END
+    return Prisma.sql`(CASE
+        WHEN ${completedAt} > 0 THEN CASE WHEN ${persistedStatus} = 'failed' OR ${failed} THEN 'failed' ELSE 'success' END
+        WHEN ${persistedStatus} = 'failed' THEN 'failed'
         WHEN ${latest} <= ${now - TRACE_INACTIVITY_TIMEOUT_MS} THEN 'timed_out' ELSE 'running' END)`;
 }
 
@@ -157,7 +167,7 @@ export async function aggregateExecutionList(
     const [row] = await client.$queryRaw<Array<{
         total: bigint; failedCount: bigint; avgLatencyMs: number | null; totalTools: number | null; totalToolErrors: number | null;
     }>>(Prisma.sql`SELECT COUNT(*) AS total,
-        SUM(CASE WHEN ${completedAt} > 0 AND ${failed} THEN 1 ELSE 0 END) AS "failedCount",
+        SUM(CASE WHEN ${lifecycle(options.lifecycleNow ?? Date.now())} = 'failed' THEN 1 ELSE 0 END) AS "failedCount",
         AVG(${latency}) AS "avgLatencyMs", SUM(e."toolCallCount") AS "totalTools", SUM(e."toolCallErrorCount") AS "totalToolErrors"
         ${from} WHERE ${predicate(where, options)}`);
     const totalTools = Number(row.totalTools ?? 0);

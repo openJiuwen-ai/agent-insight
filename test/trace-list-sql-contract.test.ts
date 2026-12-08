@@ -46,6 +46,10 @@ test('Trace SQL matches Prisma filters and established lifecycle, pricing, and s
         id: string; taskId?: string | null; query: string | null; framework?: string | null;
         failures?: string | null; endTime?: number | null; timestamp?: number; lastReceived?: number | null;
         agentName?: string | null; model?: string | null; inputTokens?: number | null;
+        // 持久化的归一化生命周期信号（adapter 写入）。下面的用例把「失败但无完成时间」
+        // 「明确未收尾」「persisted 与 failures 冲突」等形态都覆盖进来，SQL 与
+        // getTraceLifecycle 的逐行对照因此能守住两套口径同源。
+        traceStatus?: string | null; traceCompletedAt?: number | null;
     }> = [
         { id: 'a-null', query: null, taskId: null, timestamp: 0, lastReceived: null },
         { id: 'B-empty', query: '', taskId: '', timestamp: -1, lastReceived: 0 },
@@ -71,6 +75,23 @@ test('Trace SQL matches Prisma filters and established lifecycle, pricing, and s
         { id: 'v-opencode-other-framework', query: 'Other framework', framework: 'actrail', failures: '[{"failure_type":"opencode-session-error"}]', endTime: 1 },
         { id: 'w-opencode-description-only', query: 'Description only', framework: 'opencode', failures: '[{"description":"opencode-session-error"}]', endTime: 1 },
         { id: 'x-opencode-invalid-json', query: 'Invalid error JSON', framework: 'opencode', failures: '[{"failure_type":"opencode-session-error"}', endTime: 1 },
+        // --- 持久化生命周期信号（第 5 轮评审 P2 的判定面）---
+        // 失败但无完成时间：两个时间推断都给不出 failed，只有 persisted 能表达。
+        { id: 'y1-persisted-failed-no-completion', query: 'persisted failed', framework: 'workbuddy', traceStatus: 'failed', lastReceived: snapshot - 1 },
+        // 同上，但已超过不活跃阈值 —— 仍必须是 failed，不能被 timed_out 覆盖。
+        { id: 'y2-persisted-failed-stale', query: 'persisted failed stale', framework: 'workbuddy', traceStatus: 'failed', lastReceived: snapshot - 600_000 },
+        // 失败 + 有完成时间：两条路径都应为 failed。
+        { id: 'y3-persisted-failed-with-end', query: 'persisted failed ended', framework: 'workbuddy', traceStatus: 'failed', endTime: 1, traceCompletedAt: 1 },
+        // persisted=success 但 failures 写着 agent-process-exit：failures 必须仍然赢，
+        // 否则 actrail 的失败会被 persisted 的 success 盖掉（我实际踩到的回归）。
+        { id: 'y4-persisted-success-vs-failures', query: 'persisted success conflicts', framework: 'actrail', traceStatus: 'success', failures: '[{"failure_type":"agent-process-exit"}]', endTime: 1 },
+        // persisted=running 且无完成时间：未超时是 running，超时是 timed_out（与 TS 一致）。
+        { id: 'y5-persisted-running-fresh', query: 'persisted running', framework: 'workbuddy', traceStatus: 'running', lastReceived: snapshot - 1 },
+        { id: 'y6-persisted-running-stale', query: 'persisted running stale', framework: 'workbuddy', traceStatus: 'running', lastReceived: snapshot - 600_000 },
+        // 空串必须当作「无持久化状态」，回退到时间推断。
+        { id: 'y7-empty-persisted', query: 'empty persisted', framework: 'workbuddy', traceStatus: '', endTime: 1 },
+        // traceCompletedAt 单独存在（Session.endTime 缺失）：完成时间取它，应判 success。
+        { id: 'y8-completion-without-session-end', query: 'completion without session', framework: 'workbuddy', traceStatus: 'success', traceCompletedAt: 1 },
     ];
     const rows = definitions.map((definition, index) => ({
         id: definition.id,
@@ -95,6 +116,8 @@ test('Trace SQL matches Prisma filters and established lifecycle, pricing, and s
         toolCallErrorCount: index % 3 ? 1 : null,
         skillVersion: index % 3 ? index : null,
         observedAgents: index % 2 ? '["worker","agent_%"]' : null,
+        traceStatus: definition.traceStatus ?? null,
+        traceCompletedAt: definition.traceCompletedAt == null ? null : new Date(definition.traceCompletedAt),
     }));
     await prismaRaw.execution.createMany({ data: rows });
     await prismaRaw.execution.create({ data: { id: 'outside-owner', user: 'someone-else', query: attack, timestamp: new Date(snapshot) } });
@@ -199,10 +222,20 @@ test('Trace SQL matches Prisma filters and established lifecycle, pricing, and s
     });
 
     const completed = new Map(sessions.map(session => [session.taskId, session.endTime]));
+    // 参考侧必须与 SQL 的 COALESCE(e."traceCompletedAt", s."endTime") 以及读路径的
+    // trace_completed_at ?? Session.endTime 同口径，否则「只有 traceCompletedAt 没有
+    // session 行」的数据会让参考答案与实现各说各话。
+    const completionOf = (row: typeof rows[number]) =>
+        row.traceCompletedAt ?? completed.get(row.taskId || row.id) ?? null;
+    const lifecycleOf = (row: typeof rows[number]) =>
+        getTraceLifecycle(completionOf(row), row, snapshot).traceStatus;
     const abnormal = new Set([taskAnomaly.id, executionAnomaly.id]);
     const statusRanks = { running: 0, timed_out: 1, failed: 2, success: 3 };
     await context.test('OpenCode error filtering, status ordering and aggregate match completed-session semantics', async () => {
-        const ids = definitions.slice(-6).map(row => row.id);
+        // 显式列出 OpenCode 那六条：原先用 slice(-6) 依赖「定义里最后 6 条」，后面追加
+        // 任何种子数据都会悄悄换掉这组用例的覆盖面。
+        const ids = ['s-opencode-failed', 't-opencode-running', 'u-opencode-timeout',
+            'v-opencode-other-framework', 'w-opencode-description-only', 'x-opencode-invalid-json'];
         const where = { user: owner, id: { in: ids } };
         const options = { anomaly: 'all' as const, sortKey: 'status' as const, sortDir: 'asc' as const, page: 1, pageSize: 20, lifecycleNow: snapshot };
         const failed = await selectComputedRecordPage(where, { ...options, status: 'failed' });
@@ -236,7 +269,7 @@ test('Trace SQL matches Prisma filters and established lifecycle, pricing, and s
         const expected = await prismaRaw.execution.aggregate({ where, _count: true, _avg: { latency: true }, _sum: { toolCallCount: true, toolCallErrorCount: true } });
         const selectedIds = new Set((await prismaRaw.execution.findMany({ where, select: { id: true } })).map(row => row.id));
         const selected = rows.filter(row => selectedIds.has(row.id));
-        const failedCount = selected.filter(row => getTraceLifecycle(completed.get(row.taskId || row.id), row, snapshot).traceStatus === 'failed').length;
+        const failedCount = selected.filter(row => lifecycleOf(row) === 'failed').length;
         const totalTools = Number(expected._sum.toolCallCount ?? 0);
         const totalErrors = Number(expected._sum.toolCallErrorCount ?? 0);
         const actual = await aggregateExecutionList(where, { lifecycleNow: snapshot });
@@ -253,7 +286,7 @@ test('Trace SQL matches Prisma filters and established lifecycle, pricing, and s
     });
     for (const status of ['all', 'running', 'timed_out', 'failed', 'success']) {
         for (const sortKey of ['timestamp', 'cost', 'status'] as const) await context.test(`SQL computed semantics: ${status}/${sortKey}`, async () => {
-            const selected = rows.map(row => ({ ...row, lifecycle: getTraceLifecycle(completed.get(row.taskId || row.id), row, snapshot).traceStatus }));
+            const selected = rows.map(row => ({ ...row, lifecycle: lifecycleOf(row) }));
             const expected = selected.filter(row => status === 'all' || row.lifecycle === status);
             expected.sort((a, b) => {
                 const value = sortKey === 'status' ? statusRanks[b.lifecycle] - statusRanks[a.lifecycle]
