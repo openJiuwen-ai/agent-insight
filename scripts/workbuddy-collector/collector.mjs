@@ -161,6 +161,16 @@ function pidFromTracePath(tracePath) {
 const STALE_TRACE_MS = 10 * 60 * 1000;
 
 /**
+ * traceId → 首次上报时确定的 sessionId 的有界缓存。
+ * 已完成 trace 只需保留最近 N 条；待补采的 trace 另用 pendingSessionAssignments 保护，
+ * 不会被这里的上限淘汰。
+ */
+const SESSION_ASSIGNMENT_LIMIT = 5000;
+const PENDING_ASSIGNMENT_LIMIT = 5000;
+/** 待补采归属的兜底有效期，防止 trace_end 永远不来时状态目录无界增长。 */
+const PENDING_ASSIGNMENT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
  * 与 mapper.cjs 的 toMs() 对齐：接受数字时间戳与可解析字符串，拒绝空值。
  * 这里不能直接用 Date.parse —— 它遇到数字/空串会返回 NaN，而 mapper 是接受的，
  * 两边口径不一致会让时间轴静默错位（mapper 随后用 Date.now() 兜底）。
@@ -294,6 +304,9 @@ export class WorkBuddyCollector {
     // 会换一个会话归属，平台侧又出现孤儿记录。
     this.sessionAssignmentPath = path.join(this.stateRoot, apiKeyHash(this.apiKey), "trace-sessions.json");
     this.sessionAssignments = new Map();
+    // traceId → 钉住时间。只放「上报过中断数据、还在等完整快照」的 trace：它们的归属
+    // 必须一直保留到完整快照处理成功，不能被 SESSION_ASSIGNMENT_LIMIT 按新旧淘汰。
+    this.pendingSessionAssignments = new Map();
     this.staleTraceMs = options.staleTraceMs ?? STALE_TRACE_MS;
     this.lock = null;
     this.watcher = null;
@@ -401,7 +414,8 @@ export class WorkBuddyCollector {
     } catch {
       fileMeta = { mtimeMs: 0, size: -1 };
     }
-    if (isJsonl && doc.complete === false) {
+    const incomplete = isJsonl && doc.complete === false;
+    if (incomplete) {
       // 同一进程内同一截断文件只上报一次，避免无限重报；文件追加新事件后 mtime/size
       // 变化，自动重新走流程。
       const reported = this.reportedIncomplete.get(key);
@@ -448,8 +462,11 @@ export class WorkBuddyCollector {
       if (pinned) {
         sessionId = pinned;
         sessionResolution = pinned.startsWith("wb-degraded-") ? "degraded" : "exact";
+        if (incomplete) await this._pinPendingAssignment(traceId).catch(() => {});
       } else {
         this.sessionAssignments.set(traceId, sessionId);
+        // 中断数据先钉住「待补采」，保证后续完整快照仍用同一归属（可能仍是降级归属）。
+        if (incomplete) this.pendingSessionAssignments.set(traceId, Date.now());
         await this._persistSessionAssignments().catch(() => {});
       }
     }
@@ -489,12 +506,18 @@ export class WorkBuddyCollector {
       throw error;
     }
 
-    if (isJsonl && doc.complete === false) {
+    if (incomplete) {
       // 中断数据允许被后续完整数据替换：只记录到内存 map，不写 persistent processed。
       this.reportedIncomplete.set(key, { mtimeMs: fileMeta.mtimeMs, size: fileMeta.size });
     } else {
       // 完整 trace 才落盘 processed 并参与 uploader 触发。
-      if (traceId) this.seenTraceIds.add(traceId);
+      if (traceId) {
+        this.seenTraceIds.add(traceId);
+        // 完整快照已落地，待补采归属完成使命，回到普通有界缓存。
+        if (this.pendingSessionAssignments.delete(traceId)) {
+          await this._persistSessionAssignments().catch(() => {});
+        }
+      }
       await this._markProcessed(key);
       this.reportedIncomplete.delete(key);
       // trace 落盘即上传，粒度更细更及时。
@@ -533,18 +556,58 @@ export class WorkBuddyCollector {
           if (typeof sessionId === "string" && sessionId) this.sessionAssignments.set(traceId, sessionId);
         }
       }
+      // 旧版本只有 assignments；pending 缺失时按「不钉住」兼容，不影响既有归属。
+      const pending = parsed?.pending;
+      if (Array.isArray(pending)) {
+        for (const item of pending) {
+          const traceId = Array.isArray(item) ? item[0] : item;
+          const pinnedAt = Array.isArray(item) ? Number(item[1]) : NaN;
+          if (typeof traceId !== "string" || !this.sessionAssignments.has(traceId)) continue;
+          this.pendingSessionAssignments.set(traceId, Number.isFinite(pinnedAt) ? pinnedAt : Date.now());
+        }
+      }
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
     }
   }
 
+  async _pinPendingAssignment(traceId) {
+    const known = this.pendingSessionAssignments.has(traceId);
+    // 每次中断上报都刷新钉住时间，避免长时间未收尾的 trace 被 TTL 提前释放。
+    this.pendingSessionAssignments.set(traceId, Date.now());
+    if (known) return;
+    await this._persistSessionAssignments();
+  }
+
   async _persistSessionAssignments() {
     await fsp.mkdir(path.dirname(this.sessionAssignmentPath), { recursive: true, mode: 0o700 });
-    // 与 processed 同为有界集合，防止长期运行无限增长。
-    const entries = Object.fromEntries(Array.from(this.sessionAssignments).slice(-5000));
+    // 待补采归属先按 TTL / 上限收敛：trace_end 永远不来时也要有界，否则状态目录无界增长。
+    const now = Date.now();
+    for (const [traceId, pinnedAt] of Array.from(this.pendingSessionAssignments)) {
+      if (now - pinnedAt <= PENDING_ASSIGNMENT_TTL_MS) continue;
+      this.pendingSessionAssignments.delete(traceId);
+      logger.warn(`[workbuddy] 待补采归属 ${traceId} 超过有效期未收尾，释放钉住`);
+    }
+    while (this.pendingSessionAssignments.size > PENDING_ASSIGNMENT_LIMIT) {
+      const oldest = this.pendingSessionAssignments.keys().next().value;
+      this.pendingSessionAssignments.delete(oldest);
+    }
+
+    // 其余归属与 processed 同为有界集合，防止长期运行无限增长；待补采归属单独保留，
+    // 不参与这里的 5000 条淘汰 —— 降级归属一旦被淘汰，补采会改用真实 sessionId，
+    // 同一 traceId 在平台侧就变成「中断 + 成功」两条记录。
+    const protectedIds = new Set(this.pendingSessionAssignments.keys());
+    const pinned = [];
+    const rest = [];
+    for (const entry of this.sessionAssignments) {
+      (protectedIds.has(entry[0]) ? pinned : rest).push(entry);
+    }
+    const room = Math.max(0, SESSION_ASSIGNMENT_LIMIT - pinned.length);
+    const entries = Object.fromEntries([...pinned, ...rest.slice(Math.max(0, rest.length - room))]);
     this.sessionAssignments = new Map(Object.entries(entries));
+    const pending = Array.from(this.pendingSessionAssignments).filter(([traceId]) => entries[traceId] !== undefined);
     const tmp = `${this.sessionAssignmentPath}.${process.pid}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify({ version: 1, assignments: entries }), "utf8");
+    await fsp.writeFile(tmp, JSON.stringify({ version: 2, assignments: entries, pending }), "utf8");
     await fsp.rename(tmp, this.sessionAssignmentPath);
   }
 }

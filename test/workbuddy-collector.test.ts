@@ -988,3 +988,83 @@ test("WorkBuddy JSONL traces: 归属只钉不升级 —— 降级归属不会因
     await fsp.rm(root, { recursive: true, force: true })
   }
 })
+
+test("WorkBuddy JSONL traces: 待补采归属不被 5000 条上限淘汰，完整快照处理后才释放", async () => {
+  const os = await import("node:os")
+  const fsp = await import("node:fs/promises")
+  const path = await import("node:path")
+  const { WorkBuddyCollector } = await import("../scripts/workbuddy-collector/collector.mjs")
+
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "wb-pending-pin-"))
+  const tracesDir = path.join(root, "workbuddy", "traces", "9191")
+  const makeCollector = () => new WorkBuddyCollector({
+    homeDir: root,
+    workbuddyHome: path.join(root, "workbuddy"),
+    endpoint: "http://127.0.0.1:9/not-used",
+    apiKey: "test-key",
+    staleTraceMs: 60 * 1000,
+  })
+  let heartbeatUp = false
+  const attach = (collector: any, appended: any[]) => {
+    collector.writer = { append: async (event: any) => { appended.push(event) }, flush: async () => {} }
+    collector.uploader = { flushOnce: async () => {}, start: () => {}, stop: () => {} }
+    collector.registry = {
+      resolve: () => (heartbeatUp ? { sessionId: "sess-real", mode: "cli", version: "5.12.0" } : undefined),
+    }
+    collector._markProcessed = async (key: string) => { collector.processed.add(key) }
+    return collector
+  }
+
+  const appended: any[] = []
+  const collector = attach(makeCollector(), appended)
+  const line = (type: string, payload: any) =>
+    JSON.stringify({ type, [type.startsWith("trace") ? "trace" : "span"]: payload })
+  const rootSessionOf = (events: any[]) => events.find((event: any) => event.kind === "chain")?.sessionId
+  const filePath = path.join(tracesDir, "trace_keep1.jsonl")
+  try {
+    await fsp.mkdir(tracesDir, { recursive: true })
+    await fsp.writeFile(filePath, [
+      line("trace_start", { traceId: "keep-1", name: "cli", workerPid: 9191, hostname: "h", startedAt: "2026-12-07T15:00:00.000Z", status: "running" }),
+      line("span_start", { traceId: "keep-1", spanId: "s-agent", name: "cli", type: "agent", startedAt: "2026-12-07T15:00:00.000Z", status: "running" }),
+    ].join("\n") + "\n")
+
+    // ① 心跳未起 + 文件陈旧 → 按中断上报，钉住降级归属并标记为待补采
+    const old = new Date(Date.now() - 30 * 60 * 1000)
+    await fsp.utimes(filePath, old, old)
+    await collector._handleTrace(filePath)
+    const degradedSession = rootSessionOf(appended)
+    assert.match(String(degradedSession), /^wb-degraded-/, "首次上报应为降级归属")
+    assert.equal(collector.sessionAssignments.get("keep-1"), degradedSession)
+    assert.ok(collector.pendingSessionAssignments.has("keep-1"), "中断上报的归属必须标记为待补采")
+
+    // ② 长期运行后又钉了 6000 条已完成 trace 的归属 —— 待补采归属不能被上限挤掉
+    for (let i = 0; i < 6000; i += 1) collector.sessionAssignments.set(`done-${i}`, `sess-${i}`)
+    await collector._persistSessionAssignments()
+    assert.equal(collector.sessionAssignments.get("keep-1"), degradedSession, "待补采归属不得被有界上限淘汰")
+    assert.equal(collector.sessionAssignments.size, 5000, "其余归属仍按 5000 条上限收敛")
+
+    // ③ 重启后仍要恢复「归属 + 待补采」标记，否则补采会换会话
+    const restarted = attach(makeCollector(), appended)
+    await restarted._loadSessionAssignments()
+    assert.equal(restarted.sessionAssignments.get("keep-1"), degradedSession, "待补采归属必须持久化")
+    assert.ok(restarted.pendingSessionAssignments.has("keep-1"), "待补采标记必须持久化")
+
+    // ④ 完整快照补采成功 → 沿用原归属，并释放待补采标记
+    heartbeatUp = true
+    const firstCount = appended.length
+    await fsp.appendFile(filePath, [
+      line("span_end", { spanId: "s-agent", endedAt: "2026-12-07T15:00:02.000Z", status: "ok" }),
+      line("trace_end", { traceId: "keep-1", endedAt: "2026-12-07T15:00:02.000Z", status: "ok" }),
+    ].join("\n") + "\n")
+    await restarted._handleTrace(filePath)
+    assert.equal(rootSessionOf(appended.slice(firstCount)), degradedSession, "补采必须沿用待补采期间钉住的归属")
+    assert.equal(restarted.pendingSessionAssignments.has("keep-1"), false, "完整快照落地后应释放待补采标记")
+
+    const reloaded = makeCollector()
+    await reloaded._loadSessionAssignments()
+    assert.equal(reloaded.sessionAssignments.get("keep-1"), degradedSession, "已完成的归属回到普通有界缓存")
+    assert.equal(reloaded.pendingSessionAssignments.has("keep-1"), false)
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
