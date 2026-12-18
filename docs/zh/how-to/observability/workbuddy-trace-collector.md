@@ -87,11 +87,13 @@ Get-ChildItem -Recurse "$env:USERPROFILE\.agent-insight\otel_data\workbuddy" | S
 
 ## 工作原理（简述）
 
-1. **监听**：`fs.watch` 盯 `~/.workbuddy/traces/<pid>/trace_*.json`；WorkBuddy 一次对话写完一条完整 trace 即触发处理（读取前等 mtime 静止防半写）。
-2. **关联会话**：持续订阅 `~/.workbuddy/sessions/<pid>.json` 心跳，维护 `pid → sessionId` 缓存并留宽限期，避免心跳被清理后追溯不到会话。
-3. **富化**：只读查询 `~/.workbuddy/workbuddy.db`（`PRAGMA query_only`）补全模式/模型/会话级上下文占用；并从 SDK 会话日志 `~/.workbuddy/logs/<date>/sdk/conversations/<sessionId>.log` 读取该轮**干净、未截断**的用户输入（`userContent`，按 trace 起始时间关联到对应轮次）。
-4. **映射**：把 span 树转成平台 canonical 事件 → OTLP，`service.name=workbuddy`。用户提问优先用第 3 步 D3 的 `userContent`（因为 `generation.toolInput` 会被 WorkBuddy 截断在 ~100KB，长对话时当前轮提问在数组末尾会被切掉；D3 不受此影响），拿不到才回退 toolInput；逐轮 token/model 直接来自 `generation.toolOutput`；工具按时间就近归属到对应 LLM。
-5. **上传**：复用平台共享 spool/uploader，每条 trace 处理后即上传，失败落盘重试。
+1. **监听**：`fs.watch` 盯 `~/.workbuddy/traces/<pid>/trace_*.jsonl`（WorkBuddy 5.12 之前为 `trace_*.json`）；一次对话对应一个 trace 文件。读取前会等 mtime 静止，防止读到半写文件。
+2. **完成判定（5.12+）**：新版 WorkBuddy 把一次对话写成追加式的 JSONL 事件流，`trace_end` 是权威收尾标记。采集器在见到 `trace_end` 前不会把 trace 标为「已完成」，也不会持久化 `processed`；若文件超过 10 分钟无更新且仍无 `trace_end`，则按「中断」上报，保留 `running` 状态，供平台后续识别为 timed_out。
+3. **补采与替换**：JSONL 文件后续追加新事件（如 `span_end` / `trace_end`）后，采集器会重新读取完整数据并上报。平台聚合时以最新一轮完整 trace 为准更新会话状态，因此中断后追加的完整数据会替换先前上报的截断/中断记录。
+4. **关联会话**：持续订阅 `~/.workbuddy/sessions/<pid>.json` 心跳，维护 `pid → sessionId` 缓存并留宽限期，避免心跳被清理后追溯不到会话。
+5. **富化**：只读查询 `~/.workbuddy/workbuddy.db`（`PRAGMA query_only`）补全模式/模型/会话级上下文占用；并从 SDK 会话日志 `~/.workbuddy/logs/<date>/sdk/conversations/<sessionId>.log` 读取该轮**干净、未截断**的用户输入（`userContent`，按 trace 起始时间关联到对应轮次）。
+6. **映射**：把 span 树转成平台 canonical 事件 → OTLP，`service.name=workbuddy`。用户提问优先用第 5 步 D3 的 `userContent`（因为 `generation.toolInput` 会被 WorkBuddy 截断在 ~100KB，长对话时当前轮提问在数组末尾会被切掉；D3 不受此影响），拿不到才回退 toolInput；逐轮 token/model 直接来自 `generation.toolOutput`；工具按时间就近归属到对应 LLM。
+7. **上传**：复用平台共享 spool/uploader，每条 trace 处理后即上传，失败落盘重试。
 
 ## 数据与隐私
 
