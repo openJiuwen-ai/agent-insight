@@ -87,9 +87,18 @@ TABLE_DEFINITIONS = {
             ("timestamp", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP"),
             ("lastIngestedAt", "TIMESTAMP"),
             ("model", "TEXT"),
+            # 来源与客户端身份快照（与 prisma/schema.prisma 的可空列保持一致）。
+            ("endpoint", "TEXT"),
+            ("clientId", "TEXT"),
+            ("hostIp", "TEXT"),
+            ("hostName", "TEXT"),
+            ("observedIp", "TEXT"),
+            ("agentName", "TEXT"),
+            ("agentId", "TEXT"),
             ("finalResult", "TEXT"),
             ("skill", "TEXT"),
             ("skills", "TEXT"),
+            ("invokedSkills", "TEXT"),
             ("isSkillCorrect", "BOOLEAN DEFAULT FALSE"),
             ("isAnswerCorrect", "BOOLEAN DEFAULT FALSE"),
             ("answerScore", "FLOAT"),
@@ -100,6 +109,9 @@ TABLE_DEFINITIONS = {
             ("skillVersion", "INTEGER"),
             ("label", "TEXT"),
             ("user", "TEXT"),
+            ("skillTriggerRate", "FLOAT"),
+            ("observedAgents", "TEXT"),
+            ("callStats", "TEXT"),
             ("toolCallCount", "INTEGER"),
             ("llmCallCount", "INTEGER"),
             ("inputTokens", "BIGINT"),
@@ -107,8 +119,22 @@ TABLE_DEFINITIONS = {
             ("toolCallErrorCount", "INTEGER"),
             ("cacheReadInputTokens", "BIGINT"),
             ("cacheCreationInputTokens", "BIGINT"),
-            # 单次调用取 max、不累计，到不了 int4 上限，保持 INTEGER。
+            # 单次调用取 max、不累计，到不了 int4 上限，保持 INTEGER；reasoningTokens 属于
+            # session 累计求和，与其它 token 列一样用 BIGINT。
             ("maxSingleCallTokens", "INTEGER"),
+            ("reasoningTokens", "BIGINT"),
+            # 归一化 Trace 生命周期信号：读路径与 SQL 筛选共用。可空，存量记录无需回填。
+            # 通用写入会带上这三列（即使值为空），初始化/升级脚本必须同步建列。
+            ("traceStatus", "TEXT"),
+            ("traceCompletedAt", "TIMESTAMP"),
+            ("traceStatusReason", "TEXT"),
+            # 多 Agent 拆分字段（root 自身为 NULL / false）。
+            ("parentExecutionId", "TEXT"),
+            ("rootExecutionId", "TEXT"),
+            ("agentSessionId", "TEXT"),
+            ("subagentType", "TEXT"),
+            ("subagentName", "TEXT"),
+            ("isSubagent", "BOOLEAN DEFAULT FALSE"),
         ],
         "unique_constraints": []
     },
