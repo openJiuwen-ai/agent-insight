@@ -3739,14 +3739,14 @@ Text: L-d408f38ffa3355c5 (LICENSE.md)
 Text source: Published npm package balanced-match@4.0.4, LICENSE.md
 
 [0349] Software: brace-expansion
-Version: 5.0.7
+Version: 5.1.6
 Ecosystem: npm
 License: MIT
 Source: git+https://github.com/juliangruber/brace-expansion.git
 Scope: package-lock.json; development
-Artifact integrity: sha512-7oFy703dxfY3/NLxC1fh2SUCQ0H9rmAY+5EpDVfXjUTTs+HEwR2nYaqLv+GWcTsumwxPfiz6CzCNkwXwBUwqCA==
+Artifact integrity: sha512-5lEFQ+l0ycwynRkc7f9Cny32Pe2tmBvE2G7qtlXR+bFo270j9N0v5pUDuJQDzbzFPwVjEEijs70FMeAnv4bsSw==
 Text: L-9c63a23124d68cd3 (LICENSE)
-Text source: Published npm package brace-expansion@5.0.7, LICENSE
+Text source: Published npm package brace-expansion@5.1.6, LICENSE
 
 [0350] Software: minimatch
 Version: 10.2.5
@@ -4691,14 +4691,14 @@ Text: L-cdf4d87ae0a6c160 (LICENSE)
 Text source: https://raw.githubusercontent.com/fb55/boolbase/be0bcd8a4e917a0a5895e95b523fbbed05a64871/LICENSE
 
 [0440] Software: brace-expansion
-Version: 1.1.15
+Version: 1.1.22
 Ecosystem: npm
 License: MIT
 Source: git://github.com/juliangruber/brace-expansion.git
 Scope: package-lock.json; development
-Artifact integrity: sha512-EwOCDEex4quD37XhqM3omwtMoJjr//isUZz1JopUNWms+4Z2ViyM/k1YIRePpoVNnQhENnxtFjLaxNHrT7xIUg==
+Artifact integrity: sha512-CKLDTuSsN0+r1ThM0WkzzBI7dnPI6xEGfa/JnVYIK9JNBA1N1NyPwXVHor//NKD/y3sDxp764sZdLhFK7pH8XQ==
 Text: L-68f12f6e2c336886 (LICENSE)
-Text source: Published npm package brace-expansion@1.1.15, LICENSE
+Text source: Published npm package brace-expansion@1.1.22, LICENSE
 
 [0441] Software: braces
 Version: 3.0.3
@@ -5921,19 +5921,19 @@ Text: L-50e6751797c50ded (Apache-2.0 full terms)
 Text source: https://www.apache.org/licenses/LICENSE-2.0.txt
 
 [0561] Software: dompurify
-Version: 3.4.11
+Version: 3.5.2
 Ecosystem: npm
 License: (MPL-2.0 OR Apache-2.0)
 Source: git://github.com/cure53/DOMPurify.git
 Scope: package-lock.json; production/transitive
-Artifact integrity: sha512-zhlUV12GsaRzMsf9q5M254YhA4+VuF0fG+QFqu6aYpoGlKtz+w8//jBcGVYBgQkR5GHjUomejY84AV+/uPbWdw==
+Artifact integrity: sha512-RvrJuC66vrhoj+qX7KJCM8b4831WYkav0NakRZhnAT283CIBYTfl87wAkqO6r9OPKJDoaNcMexNQRIDW94azOg==
 License selection: Use Apache-2.0 option; preserve the upstream alternative license notice.
 Text: L-50e6751797c50ded (LICENSE)
-Text source: Published npm package dompurify@3.4.11, LICENSE
+Text source: Published npm package dompurify@3.5.2, LICENSE
 Text: L-fab3dd6bdab226f1 (LICENSE-MPL)
-Text source: Published npm package dompurify@3.4.11, LICENSE-MPL
+Text source: Published npm package dompurify@3.5.2, LICENSE-MPL
 Text: L-5803fa925ae1703b (src/license_header)
-Text source: Published npm package dompurify@3.4.11, src/license_header
+Text source: Published npm package dompurify@3.5.2, src/license_header
 Text: L-50e6751797c50ded (Apache-2.0 full terms)
 Text source: https://www.apache.org/licenses/LICENSE-2.0.txt
 
@@ -6939,14 +6939,14 @@ Text: L-fc68eb8f1c8e1d6b (LICENSE)
 Text source: Published npm package glob-parent@6.0.2, LICENSE
 
 [0660] Software: brace-expansion
-Version: 2.1.1
+Version: 2.1.8
 Ecosystem: npm
 License: MIT
 Source: git://github.com/juliangruber/brace-expansion.git
 Scope: package-lock.json; production/transitive
-Artifact integrity: sha512-WR1cURNjuvBLMZBMbqM0UoE+WAfdUcEV1ccD8PVBVOI+Z3ND4+SZbN8RsfT2bMuG1qwz5RFvPukSZm5fF2D5eA==
+Artifact integrity: sha512-BnlDzDYQoplTsZSvPi86CNzmbcb07X8ufR8fk1zivaiEJlXJkiq1MQyDCVmlWcsWbj6aWXqHnrwwevbrm/Saig==
 Text: L-68f12f6e2c336886 (LICENSE)
-Text source: Published npm package brace-expansion@2.1.1, LICENSE
+Text source: Published npm package brace-expansion@2.1.8, LICENSE
 
 [0661] Software: minimatch
 Version: 9.0.9

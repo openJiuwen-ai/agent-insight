@@ -78,6 +78,19 @@ strict = true
 warn_return_any = true
 warn_unused_ignores = true
 
+[tool.uv]
+# CVE 整改（2026-12-24）：复验发现锁内 pillow/pyjwt/certifi/cryptography/urllib3/anyio/filelock 均低于文档修复基线（文档"达标"结论与实际锁不符），全部收紧解析下界
+constraint-dependencies = [
+    "mcp>=1.30.0,<2",            # CVE-2026-59950 等 6 项
+    "pillow>=13.0.0,<14",        # CVE-2026-112390 等 61 项 Pillow 簇
+    "pyjwt>=2.14.0,<3",          # CVE-2026-48522 等 20 项
+    "certifi>=2026.10.18",       # CVE-2026-144304
+    "cryptography>=50.0.0,<51",  # CVE-2026-69247
+    "urllib3>=2.7.0,<3",         # CVE-2026-44431 等 5 项
+    "anyio>=4.14.2,<4.15",       # CVE-2026-63374 等 2 项
+    "filelock>=4.2.1,<5",        # CVE-2026-112910 等 6 项（skillbench 无 openjiuwen 依赖，无任务绑定阻断）
+]
+
 [tool.uv.sources]
 skills-ref = { git = "https://github.com/agentskills/agentskills.git", subdirectory = "skills-ref", rev = "main" }
 
