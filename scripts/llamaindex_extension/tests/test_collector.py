@@ -38,7 +38,7 @@ from llama_index_instrumentation import get_dispatcher
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 from opentelemetry import trace as otel_trace
 from pydantic import PrivateAttr
-from pytest import MonkeyPatch
+from pytest import MonkeyPatch, mark
 
 import agent_insight_llamaindex as collector
 from agent_insight_llamaindex import cli
@@ -235,7 +235,12 @@ def test_event_enrichment_collects_llm_usage_and_content(tmp_path: Path) -> None
     assert "hello" in span.attributes["input.value"]
 
 
-def test_tool_span_captures_arguments_result_and_error(tmp_path: Path) -> None:
+@mark.parametrize(
+    ("is_error", "status", "code"), [(False, "success", 1), (True, "error", 2)]
+)
+def test_tool_span_captures_arguments_result_and_error(
+    tmp_path: Path, is_error: bool, status: str, code: int
+) -> None:
     emitted: list[SpanRecord] = []
     handler = LlamaIndexSpanHandler(
         config=config(tmp_path), emit=lambda item: not emitted.append(item)
@@ -244,11 +249,16 @@ def test_tool_span_captures_arguments_result_and_error(tmp_path: Path) -> None:
     args = bound(ev=event)
     span = handler.new_span("AgentWorkflow.call_tool-aabbccdd", args, SimpleNamespace())
     handler.open_spans[span.id_] = span
-    output = SimpleNamespace(tool_output=SimpleNamespace(is_error=False, content="answer"))
+    output = SimpleNamespace(tool_output=SimpleNamespace(is_error=is_error, content="answer"))
     handler.prepare_to_exit_span(span.id_, args, result=output)
     assert emitted[0].kind == "tool"
     assert emitted[0].attributes["tool.name"] == "lookup"
     assert "answer" in emitted[0].attributes["tool.output"]
+    assert emitted[0].attributes["tool.status"] == status
+    assert emitted[0].status == status
+    batch = encode_batch(emitted, config(tmp_path))
+    spans = batch["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert spans[0]["status"]["code"] == code
 
 
 def test_tool_span_unwraps_runtime_output_for_skill_body(tmp_path: Path) -> None:

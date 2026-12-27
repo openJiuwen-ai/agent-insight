@@ -27,7 +27,7 @@ span/context，再读取原始 Event、参数和返回值补充语义。采集�
 | --- | --- |
 | Agent | sessionId、query、Agent 名称与实例、模型、Token、耗时、状态和最终结果 |
 | 子 Agent | 父子关系、任务描述、实例标识、状态、Token 和耗时，支持嵌套与并发 |
-| Tool | FunctionTool、QueryEngineTool、MCP Tool 的名称、参数、返回值、状态和耗时 |
+| Tool | FunctionTool、QueryEngineTool、MCP Tool 的名称、参数、返回值、状态和耗时。工具返回 `ToolOutput(is_error=True)` 时，即使未抛出异常，采集器也会将该工具的 OTLP 状态标为 `ERROR`。 |
 | LLM | modelName、provider、prompt/completion/total tokens、输入输出、状态和推理耗时 |
 | RAG | Retriever 查询、文档来源、文档数量、相关性得分，以及 Synthesizer 输入输出 |
 | Workflow | Workflow 与步骤名称、输入输出、父子关系、状态和耗时 |
