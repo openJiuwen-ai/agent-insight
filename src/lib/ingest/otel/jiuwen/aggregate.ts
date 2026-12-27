@@ -40,6 +40,7 @@ export type JiuwenSpan = {
   attrs: Record<string, any>;
   startNs: number;
   endNs: number;
+  isError?: boolean;
 };
 
 function nanoToNumber(v: any): number {
@@ -68,6 +69,7 @@ export function collectJiuwenSpans(body: any): JiuwenSpan[] {
           spanId: span?.spanId ? String(span.spanId) : undefined,
           parentSpanId: span?.parentSpanId ? String(span.parentSpanId) : undefined,
           attrs: otelAttrsToObject(span?.attributes || []),
+          isError: span?.status?.code === 2 || span?.status?.code === 'STATUS_CODE_ERROR',
           startNs: nanoToNumber(span?.startTimeUnixNano),
           endNs: nanoToNumber(span?.endTimeUnixNano),
         });
@@ -99,6 +101,7 @@ function sessionId(spans: JiuwenSpan[]): string | undefined {
 
 const isLlm = (s: JiuwenSpan) => s.name === 'llm.call';
 const isTool = (s: JiuwenSpan) => s.name.startsWith('tool.');
+const toolState = (s: JiuwenSpan) => s.isError ? 'error' : 'success';
 const isAgentSpan = (s: JiuwenSpan) => s.name.startsWith('agent.') && s.name.includes('.task_iteration.');
 
 function agentMember(s: JiuwenSpan): string {
@@ -320,7 +323,7 @@ function transformSingle(spans: JiuwenSpan[], taskId: string, query: string, use
         id: String(t.attrs['gen_ai.tool.id'] ?? t.spanId),
         type: 'function',
         function: { name: String(t.attrs['gen_ai.tool.name'] ?? t.name), arguments: String(t.attrs['gen_ai.tool.input'] ?? '') },
-        state: 'success',
+        state: toolState(t),
         output: unwrapToolData(t.attrs['gen_ai.tool.output']),
       };
     });
@@ -378,7 +381,7 @@ function transformTeam(spans: JiuwenSpan[], taskId: string, query: string, user?
         content: '', tool_calls: [{
           id: String(a['gen_ai.tool.id'] ?? s.spanId), type: 'function',
           function: { name: String(a['gen_ai.tool.name'] ?? s.name.split('.').slice(1).join('.')), arguments: String(a['gen_ai.tool.input'] ?? '').slice(0, 2000) },
-          state: 'success', output: String(a['gen_ai.tool.output'] ?? '').slice(0, 2000),
+          state: toolState(s), output: String(a['gen_ai.tool.output'] ?? '').slice(0, 2000),
         }], timeInfo: { created: toMs(s.startNs), completed: toMs(s.endNs) },
       } });
     }
@@ -435,7 +438,7 @@ function transformTask(spans: JiuwenSpan[], taskId: string, query: string, user?
         name: String(a['gen_ai.tool.name'] ?? s.name.split('.').slice(1).join('.')),
         arguments: String(a['gen_ai.tool.input'] ?? ''),
       },
-      state: 'success', output: unwrapToolData(a['gen_ai.tool.output']),
+      state: toolState(s), output: unwrapToolData(a['gen_ai.tool.output']),
       timing: { started_at: toMs(s.startNs), completed_at: toMs(s.endNs) },
     };
   };
@@ -493,7 +496,7 @@ function transformTask(spans: JiuwenSpan[], taskId: string, query: string, user?
       coordTurnFor(s).tool_calls.push({
         id: `${a['gen_ai.tool.id'] ?? s.spanId}#${subIdx}`, type: 'function',
         function: { name: 'task', arguments: JSON.stringify({ subagent_type: name, description: desc.slice(0, 1500) }) },
-        state: 'success', output: result.slice(0, 1500), timing: { started_at: tsStart, completed_at: tsEnd },
+        state: toolState(s), output: result.slice(0, 1500), timing: { started_at: tsStart, completed_at: tsEnd },
       });
       // ... and the subagent result as its own subagent turn right after.
       interactions.push({
@@ -515,6 +518,17 @@ function transformTask(spans: JiuwenSpan[], taskId: string, query: string, user?
 
 // ---- shared record builder ----------------------------------------------
 
+// Match the calls rendered by each transform, excluding unattached spans.
+function countToolErrors(interactions: { tool_calls?: { state: string }[] }[]): number {
+  let errors = 0;
+  for (const turn of interactions) {
+    for (const call of turn.tool_calls ?? []) {
+      if (call.state === 'error') errors++;
+    }
+  }
+  return errors;
+}
+
 function record(p: {
   taskId: string; query: string; agentName: string; agents: string[]; model: string;
   inTok: number; outTok: number; totTok: number; tools: number; llm: number;
@@ -533,6 +547,7 @@ function record(p: {
     input_tokens: p.inTok,
     output_tokens: p.outTok,
     tool_call_count: p.tools,
+    tool_call_error_count: countToolErrors(p.interactions),
     llm_call_count: p.llm,
     latency: Math.round(latency * 1000) / 1000,
     final_result: p.final,
