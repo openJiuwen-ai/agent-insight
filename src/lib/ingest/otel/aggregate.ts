@@ -40,7 +40,8 @@ function positiveEnvNumber(name: string, fallback: number): number {
 }
 
 function dedupeKey(event: OtelTraceEvent): string {
-  return event.spanId || [event.sessionId, event.traceId || "", event.name || "", event.kind, event.startTimeMs || ""].join("|");
+  if (event.spanId) return JSON.stringify([event.traceId || "", event.spanId]);
+  return [event.sessionId, event.traceId || "", event.name || "", event.kind, event.startTimeMs || ""].join("|");
 }
 
 function isActrailEvent(event: OtelTraceEvent): boolean {

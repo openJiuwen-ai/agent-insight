@@ -50,6 +50,34 @@ function traceEvent(overrides: Partial<OtelTraceEvent>): OtelTraceEvent {
   }
 }
 
+test("OTel traces: scopes span deduplication and tool parents to each trace", () => {
+  const first = traceEvent({})
+  const second = traceEvent({ traceId: "trace-b", startTimeMs: 2000 })
+  const tool = traceEvent({
+    kind: "tool",
+    spanId: "tool-a",
+    parentSpanId: first.spanId,
+    usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+    attributes: { "tool.name": "Read" },
+  })
+  const events = [first, second, first, tool]
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "otel-trace-scope-"))
+  try {
+    appendOtelTraceEvents(events, dir)
+    for (const record of [
+      aggregateOtelTraceEvents("session-a", events),
+      aggregateOtelTraceSession("session-a", dir).record,
+    ]) {
+      assert.equal(record?.tokens, 6)
+      assert.equal(record.interactions?.length, 2)
+      assert.equal(record.interactions?.[0]?.tool_calls?.[0]?.function?.name, "Read")
+      assert.equal(record.interactions?.[1]?.tool_calls?.length ?? 0, 0)
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("OTel traces: aggregates trace spool events into one execution record", () => {
   const events = [
     traceEvent({
