@@ -297,37 +297,23 @@ export class ClaudeParser {
                 }
             }
 
-            // Process tool results and add timing information
-            if (entry.toolUseResult && entry.toolUseResult.durationMs) {
-                const toolUseId = entry.toolUseID;
-                if (toolUseId && toolCallMap.has(toolUseId)) {
-                    const toolCall = toolCallMap.get(toolUseId);
-                    // Find the interaction with this tool call and add timing
-                    const interaction = interactions.find((i: any) => 
-                        i.type === 'assistant' && 
-                        Array.isArray(i.message?.content) &&
-                        i.message.content.some((c: any) => c.type === 'tool_use' && c.id === toolUseId)
-                    );
-                    
-                    if (interaction) {
-                        const toolUse = interaction.message.content.find((c: any) => c.type === 'tool_use' && c.id === toolUseId);
-                        if (toolUse) {
-                            const timing = {
-                                started_at: toolCall.timestamp,
-                                completed_at: entry.timestamp,
-                                duration_ms: entry.toolUseResult.durationMs
-                            };
-                            toolUse.timing = timing;
-                            if (toolCall.toolCall) {
-                                toolCall.toolCall.timing = timing;
-                            }
-                            const output = extractToolResultOutput(entry.toolUseResult);
-                            if (output !== undefined) {
-                                toolUse.output = output;
-                                if (toolCall.toolCall) toolCall.toolCall.output = output;
-                            }
-                        }
-                    }
+            const matched = entry.toolUseID && toolCallMap.get(entry.toolUseID);
+            if (entry.toolUseResult && matched) {
+                const { toolUseBlock, toolCall, timestamp } = matched;
+                const { durationMs } = entry.toolUseResult;
+                if (Number.isFinite(durationMs) && durationMs >= 0) {
+                    const timing = {
+                        started_at: timestamp,
+                        completed_at: entry.timestamp,
+                        duration_ms: durationMs,
+                    };
+                    toolUseBlock.timing = timing;
+                    toolCall.timing = timing;
+                }
+                const output = extractToolResultOutput(entry.toolUseResult);
+                if (output !== undefined) {
+                    toolUseBlock.output = output;
+                    toolCall.output = output;
                 }
             }
         }

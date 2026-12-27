@@ -614,6 +614,57 @@ test("ClaudeCode interactions: converts content blocks to storage-safe strings",
   assert.deepEqual(normalized[0].content_blocks, rawBlocks)
 })
 
+test("Claude parser: keeps each tool result with its own call when ids repeat", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-parser-"))
+  const file = path.join(dir, "session.jsonl")
+  const results = [
+    { durationMs: 12, stdout: "first" },
+    { durationMs: 7, stdout: "second" },
+    { durationMs: 0, stdout: "instant" },
+    { stdout: "untimed" },
+  ]
+  const lines = results.flatMap((toolUseResult, index) => [
+    { type: "user", sessionId: "session", message: { content: "run" } },
+    {
+      type: "assistant",
+      timestamp: new Date(index * 1000).toISOString(),
+      message: { content: [{ type: "tool_use", id: "call", name: "Bash", input: {} }] },
+    },
+    {
+      type: "user",
+      timestamp: new Date(index * 1000 + 100).toISOString(),
+      message: { content: [{ type: "tool_result", tool_use_id: "call" }] },
+      toolUseID: "call",
+      toolUseResult,
+    },
+  ])
+
+  try {
+    fs.writeFileSync(file, lines.map((line) => JSON.stringify(line)).join("\n"))
+    const record = await new ClaudeParser().parseFile(file)
+    assert.ok(record)
+    const replies = record.interactions.filter((item) => item.role === "assistant")
+    assert.equal(replies.length, results.length)
+    for (const [index, reply] of replies.entries()) {
+      for (const call of [reply.message.content[0], reply.tool_calls[0]]) {
+        assert.equal(call.output, results[index].stdout)
+        const { durationMs } = results[index]
+        if (durationMs === undefined) {
+          assert.equal(call.timing, undefined)
+        } else {
+          assert.deepEqual(call.timing, {
+            started_at: new Date(index * 1000).toISOString(),
+            completed_at: new Date(index * 1000 + 100).toISOString(),
+            duration_ms: durationMs,
+          })
+        }
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("Claude parser: maps tool_result blocks back onto tool_calls output", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-parser-"))
   const file = path.join(dir, "session.jsonl")
