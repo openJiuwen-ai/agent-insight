@@ -69,3 +69,32 @@ test('empty, invalid, impossible and reversed ranges cannot become query clauses
     assert.equal(toLocalTraceTime('bad'), '');
     assert.equal(toLocalTraceTime(''), '');
 });
+
+test('reapplying local second fields keeps the original millisecond bounds', () => {
+    const saved = { from: '2026-01-15T02:00:01.125Z', to: '2026-01-15T02:00:01.875Z' };
+    const start = toLocalTraceTime(saved.from);
+    const end = toLocalTraceTime(saved.to);
+    const range = resolveTraceTimeRange(start, end, saved);
+    assert.deepEqual(range, resolveTraceTimeRange(saved.from, saved.to));
+    assert.equal(resolveTraceTimeRange('', end, saved).from, '');
+    assert.equal(resolveTraceTimeRange('bad', end, saved).error, 'invalid');
+    const edited = resolveTraceTimeRange(start, toLocalTraceTime('2026-01-15T02:00:02Z'), saved);
+    assert.equal(edited.from, saved.from);
+    assert.equal(edited.to, '2026-01-15T02:00:02.000Z');
+});
+
+test('an unchanged range across the fall-back hour keeps both UTC instants', () => {
+    const previous = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+        const saved = { from: '2026-11-01T05:45:00.000Z', to: '2026-11-01T06:15:00.000Z' };
+        const start = toLocalTraceTime(saved.from);
+        const end = toLocalTraceTime(saved.to);
+        assert.equal(start, '2026-11-01T01:45:00');
+        assert.equal(end, '2026-11-01T01:15:00');
+        assert.deepEqual(resolveTraceTimeRange(start, end, saved), resolveTraceTimeRange(saved.from, saved.to));
+    } finally {
+        if (previous === undefined) delete process.env.TZ;
+        else process.env.TZ = previous;
+    }
+});

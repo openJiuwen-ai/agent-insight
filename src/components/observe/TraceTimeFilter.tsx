@@ -67,7 +67,7 @@ export default function TraceTimeFilter({ value, from, to, label, options, local
         setOpen(next);
     };
     const apply = () => {
-        const range = resolveTraceTimeRange(start, end);
+        const range = resolveTraceTimeRange(start, end, { from, to });
         setError(range.error);
         if (range.error) return;
         onChange({ time: 'custom', timeFrom: range.from, timeTo: range.to });

@@ -35,14 +35,20 @@ export function toLocalTraceTime(value: string): string {
     return `${String(date.getFullYear()).padStart(4, '0')}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-export function resolveTraceTimeRange(from: string, to: string): {
+function parseBound(value: string, original?: string): Date | null {
+    if (!value) return null;
+    // Local second fields lose milliseconds and cannot distinguish the two sides of a DST fold.
+    return parseTime(original && value === toLocalTraceTime(original) ? original : value);
+}
+
+export function resolveTraceTimeRange(from: string, to: string, original?: { from: string; to: string }): {
     error: TraceTimeRangeError | null;
     from: string;
     to: string;
     clauses: FilterClause[];
 } {
-    const start = from ? parseTime(from) : null;
-    const end = to ? parseTime(to) : null;
+    const start = parseBound(from, original?.from);
+    const end = parseBound(to, original?.to);
     const error = !from && !to ? 'empty'
         : (from && !start) || (to && !end) ? 'invalid'
         : start && end && start > end ? 'order' : null;
