@@ -121,6 +121,26 @@ class CollectorBufferTests(unittest.TestCase):
             otel_trace.note_stream("receipt-unavailable", "still collected")
             self.assertTrue((Path(self._tmpdir.name) / "receipt-unavailable.json").exists())
 
+    def test_tool_span_status_tracks_each_result_after_reload(self) -> None:
+        buf = SessionSpanBuffer("sess-tool-status")
+        buf.on_assistant_text("checking")
+        buf.on_tool(name="lookup", error=True)
+        buf.on_assistant_text("retrying")
+        buf.on_tool(name="retry", error=False)
+
+        restored = SessionSpanBuffer.from_dict(json.loads(json.dumps(buf.to_dict())))
+        spans = restored.build_resource_spans()["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        tools = {span["name"]: span for span in spans if span["name"].startswith("tool ")}
+        for name, status, code in (("tool lookup", "error", 2), ("tool retry", "success", 1)):
+            with self.subTest(name=name):
+                span = tools[name]
+                attrs = {item["key"]: item["value"] for item in span["attributes"]}
+                self.assertEqual(attrs["tool.status"], {"stringValue": status})
+                self.assertEqual(span["status"]["code"], code)
+        for span in spans:
+            if span["name"] not in tools:
+                self.assertEqual(span["status"]["code"], 1)
+
     def test_user_only_has_no_trace_spans(self) -> None:
         buf = SessionSpanBuffer("sess-user-only")
         buf.on_user_message("hello only")

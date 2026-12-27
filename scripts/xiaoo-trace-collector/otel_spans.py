@@ -188,6 +188,7 @@ class SessionSpanBuffer:
         attributes: dict[str, Any],
         start_ns: int,
         end_ns: int,
+        error: bool = False,
     ) -> dict[str, Any]:
         return {
             "traceId": self.trace_id,
@@ -198,7 +199,7 @@ class SessionSpanBuffer:
             "startTimeUnixNano": str(start_ns),
             "endTimeUnixNano": str(end_ns),
             "attributes": otel_attributes(attributes),
-            "status": {"code": 1},
+            "status": {"code": 2 if error else 1},  # OTLP STATUS_CODE_ERROR / STATUS_CODE_OK
         }
 
     def _llm_span_id(self, turn_index: int) -> str:
@@ -299,7 +300,8 @@ class SessionSpanBuffer:
                     tool_attrs["output.value"] = truncate(out_text)
                     tool_attrs["tool.result"] = truncate(out_text)
                     tool_attrs["witty.tool.result"] = truncate(out_text)
-                if tool.get("error"):
+                failed = bool(tool.get("error"))
+                if failed:
                     tool_attrs["tool.status"] = "error"
                     tool_attrs["witty.tool.error"] = True
                 else:
@@ -316,6 +318,7 @@ class SessionSpanBuffer:
                         attributes=tool_attrs,
                         start_ns=t_start,
                         end_ns=t_end,
+                        error=failed,
                     )
                 )
 
