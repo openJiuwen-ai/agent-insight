@@ -404,6 +404,47 @@ def test_runtime_close_stops_threads_and_rejects_late_submissions(tmp_path: Path
     assert runtime.submit(record) is False
 
 
+def test_runtime_keeps_writing_after_spool_oserror(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    runtime = CollectorRuntime(config(tmp_path, batch_size=2))
+    fsync = os.fsync
+    calls = 0
+
+    def fail_once(fd: int) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("temporary disk error")
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_once)
+    for index in range(3):
+        runtime.queue.put_nowait(
+            SpanRecord(
+                trace_id="1" * 32,
+                span_id=f"{index + 1:016x}",
+                parent_span_id=None,
+                session_id="write-recovery",
+                name="MockLLM.complete",
+                kind="llm",
+                start_time_ns=1,
+                end_time_ns=2,
+            )
+        )
+    runtime.queue.put_nowait(runtime._sentinel)
+    runtime._writer_loop()
+
+    assert runtime._writer_done.is_set()
+    assert runtime.dropped == 2
+    assert runtime.last_error == "OSError"
+    assert not list(runtime.spool.directory.glob("*.tmp"))
+    (ready,) = runtime.spool.pending()
+    payload = json.loads(ready.read_text(encoding="utf-8"))
+    spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert [span["spanId"] for span in spans] == ["0000000000000003"]
+
+
 def test_agent_root_completion_triggers_immediate_spool_write(tmp_path: Path) -> None:
     runtime = CollectorRuntime(config(tmp_path, batch_size=64, flush_interval_seconds=10))
     written = threading.Event()
