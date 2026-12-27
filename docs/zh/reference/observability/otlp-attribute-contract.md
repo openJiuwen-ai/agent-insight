@@ -115,7 +115,8 @@ Span 名称建议使用 `"tool {tool_name}"`；同时兼容 `tool.name`、`tool.
 | `gen_ai.response.model` | string | 否 | 实际响应模型（可能与请求不同） |
 | `gen_ai.usage.input_tokens` / `gen_ai.usage.prompt_tokens` | int | 推荐 | 输入 Token 数；前者优先 |
 | `gen_ai.usage.output_tokens` / `gen_ai.usage.completion_tokens` | int | 推荐 | 输出 Token 数；前者优先 |
-| `gen_ai.usage.reasoning_tokens` | int | 否 | 推理 Token 数 |
+| `gen_ai.usage.reasoning.output_tokens` | int | 否 | 通用 OTLP Trace 优先读取此字段。推理 Token 已计入输出，推算总量时仅在缺少输出计数时补计 |
+| `gen_ai.usage.reasoning_tokens` | int | 否 | 兼容旧版推理计数，沿用原有累加规则 |
 | `gen_ai.usage.total_tokens` | int | 推荐 | 总 Token 数 |
 
 Span 名称约定：`"llm {model_name}"`。

@@ -350,17 +350,21 @@ export function normalizeClaudeOtlpTraces(
             attributes['llm.usage.prompt_tokens'],
             attributes['llm.token_count.prompt'],
           ));
-          const outputTokens = asNumber(firstDefined(
+          const reportedOutput = asOptionalNumber(firstDefined(
             attributes['gen_ai.usage.output_tokens'],
             attributes['gen_ai.usage.completion_tokens'],
             attributes['gen_ai.response.usage.output_tokens'],
             attributes['llm.usage.completion_tokens'],
             attributes['llm.token_count.completion'],
           ));
-          const reasoningTokens = asNumber(firstDefined(
+          const outputTokens = reportedOutput ?? 0;
+          const reasoningOutput = asOptionalNumber(attributes['gen_ai.usage.reasoning.output_tokens']);
+          const reasoningTokens = reasoningOutput ?? asNumber(firstDefined(
             attributes['gen_ai.usage.reasoning_tokens'],
             attributes['llm.token_count.reasoning'],
           ));
+          // OTel reasoning output is already included in output tokens; legacy counters are additive.
+          const extraReasoning = reasoningOutput === undefined || reportedOutput === undefined ? reasoningTokens : 0;
           const explicitTotalTokens = asOptionalNumber(firstDefined(
             attributes['gen_ai.usage.total_tokens'],
             attributes['gen_ai.response.usage.total_tokens'],
@@ -403,8 +407,8 @@ export function normalizeClaudeOtlpTraces(
             usage: {
               input_tokens: inputTokens,
               output_tokens: outputTokens,
-              reasoning_tokens: reasoningTokens || undefined,
-              total_tokens: explicitTotalTokens ?? (inputTokens + outputTokens + reasoningTokens),
+              reasoning_tokens: reasoningOutput ?? (reasoningTokens || undefined),
+              total_tokens: explicitTotalTokens ?? (inputTokens + outputTokens + extraReasoning),
             },
             latencyMs,
             startTimeMs,

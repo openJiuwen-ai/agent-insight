@@ -31,6 +31,33 @@ const attr = (key: string, value: any) => ({
         : { stringValue: String(value) },
 })
 
+test("OTel traces: reasoning output is a breakdown of output tokens", () => {
+  const usage = (...extra: ReturnType<typeof attr>[]) => normalizeOtlpTraces({
+    resourceSpans: [{ scopeSpans: [{ spans: [{
+      traceId: "trace-reasoning",
+      spanId: "span-llm",
+      name: "chat.completions",
+      attributes: [
+        attr("gen_ai.request.model", "test-model"),
+        attr("gen_ai.usage.input_tokens", 11),
+        ...extra,
+      ],
+    }] }] }],
+  })[0].usage
+
+  const output = attr("gen_ai.usage.output_tokens", 7)
+  const reasoning = attr("gen_ai.usage.reasoning.output_tokens", 3)
+  const legacy = attr("gen_ai.usage.reasoning_tokens", 2)
+  assert.equal(usage(output, reasoning).reasoning_tokens, 3)
+  assert.deepEqual(usage(output, reasoning, legacy), {
+    input_tokens: 11, output_tokens: 7, reasoning_tokens: 3, total_tokens: 18,
+  })
+  assert.equal(usage(output, reasoning, attr("gen_ai.usage.total_tokens", 21)).total_tokens, 21)
+  assert.equal(usage(reasoning).total_tokens, 14)
+  assert.equal(usage(output, legacy).total_tokens, 20)
+  assert.equal(usage(output, attr("gen_ai.usage.reasoning.output_tokens", 0), legacy).reasoning_tokens, 0)
+})
+
 test("OTel traces: normalizes gen_ai and tool spans into trace events", () => {
   const body = {
     resourceSpans: [{
