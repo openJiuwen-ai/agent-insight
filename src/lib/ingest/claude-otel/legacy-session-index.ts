@@ -57,17 +57,11 @@ type Range = [offset: number, length: number];
 type LegacySessionIndex = {
   version: 1;
   indexedBytes: number;
+  source?: Pick<fs.Stats, 'dev' | 'ino' | 'size' | 'mtimeMs'>;
   sessions: Record<string, Range[]>;
 };
 
-type CacheEntry = {
-  size: number;
-  mtimeMs: number;
-  index: LegacySessionIndex;
-};
-
-/** 进程内缓存:避免每次聚合都重新 parse 索引 JSON。按 (size, mtimeMs) 失效。 */
-const cache = new Map<string, CacheEntry>();
+const cache = new Map<string, LegacySessionIndex>();
 
 export function legacySessionIndexPath(file: string): string {
   return `${file}${INDEX_SUFFIX}`;
@@ -90,8 +84,9 @@ function loadPersistedIndex(file: string): LegacySessionIndex {
   try {
     const parsed = JSON.parse(fs.readFileSync(legacySessionIndexPath(file), 'utf8'));
     if (parsed?.version === 1 && parsed.sessions && typeof parsed.sessions === 'object'
-      && Number.isFinite(parsed.indexedBytes)) {
-      return { version: 1, indexedBytes: parsed.indexedBytes, sessions: parsed.sessions };
+      && Number.isSafeInteger(parsed.indexedBytes) && parsed.indexedBytes >= 0
+      && Number.isSafeInteger(parsed.source?.size) && parsed.source.size >= parsed.indexedBytes) {
+      return { version: 1, indexedBytes: parsed.indexedBytes, sessions: parsed.sessions, source: parsed.source };
     }
   } catch {
     // 不存在/损坏/版本不符 → 重建。索引是可再生的旁路数据,任何异常都不该影响读取正确性。
@@ -178,20 +173,23 @@ function getIndex(file: string): LegacySessionIndex | null {
   }
 
   const cached = cache.get(file);
-  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.index;
-
-  let index = cached?.index ?? loadPersistedIndex(file);
-  // 文件比索引还短 = 被截断或整体替换过,旧的 offset 全部作废。
-  if (index.indexedBytes > stat.size) index = emptyIndex();
-
-  if (index.indexedBytes < stat.size) {
-    indexTail(file, index, stat.size);
-    persistIndex(file, index);
+  let index = cached ?? loadPersistedIndex(file);
+  const previous = index.source;
+  const { dev, ino, size, mtimeMs } = stat;
+  // 同一文件增长时才可沿用旧偏移。老索引没有来源信息，首次读取时重建。
+  if (!previous || previous.dev !== dev || previous.ino !== ino
+    || previous.size > size || index.indexedBytes > size
+    || (previous.size === size && previous.mtimeMs !== mtimeMs)) {
+    index = emptyIndex();
+  } else if (cached && previous.size === size) {
+    return cached;
   }
 
-  let mtimeMs = stat.mtimeMs;
-  try { mtimeMs = fs.statSync(file).mtimeMs; } catch {}
-  cache.set(file, { size: stat.size, mtimeMs, index });
+  const needsUpdate = !index.source || index.indexedBytes < size;
+  if (index.indexedBytes < size) indexTail(file, index, size);
+  index.source = { dev, ino, size, mtimeMs };
+  if (needsUpdate) persistIndex(file, index);
+  cache.set(file, index);
   return index;
 }
 
