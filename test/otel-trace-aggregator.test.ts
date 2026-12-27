@@ -1635,3 +1635,29 @@ test("OTel traces: Hermes adapter surfaces the system prompt from request messag
   assert.equal(tree?.systemPrompts?.length, 1);
   assert.equal(tree?.systemPrompts?.[0]?.text, "You are a Hermes agent. Be concise.");
 });
+
+test("OTel traces: generic agent containers do not become tool calls", () => {
+  const agent = traceEvent({
+    kind: "agent", name: "invoke_agent", serviceName: "another-agent", latencyMs: 900,
+    attributes: { "agent.insight.trace.completed": true },
+  })
+  const root = aggregateOtelTraceEvents("session-a", [agent])
+  assert.ok(root)
+  assert.equal(root.tool_call_count, 0)
+  assert.equal(root.tokens, 3)
+  assert.equal(root.latency, 900)
+  assert.deepEqual(root.trace_completed_at, new Date(1900))
+
+  const model = traceEvent({ spanId: "model", parentSpanId: agent.spanId, serviceName: agent.serviceName })
+  const tool = traceEvent({
+    kind: "tool", name: "lookup", spanId: "tool", parentSpanId: model.spanId, serviceName: agent.serviceName,
+    usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 }, attributes: { "tool.status": "error" },
+  })
+  const record = aggregateOtelTraceEvents("session-a", [agent, model, tool])
+  assert.ok(record)
+  assert.equal(record.tool_call_count, 1)
+  assert.equal(record.tool_call_error_count, 1)
+  assert.equal(record.tokens, 3)
+  assert.equal(record.interactions?.[0]?.tool_calls?.length, 1)
+  assert.equal(record.interactions?.[0]?.tool_calls?.[0]?.id, "tool")
+})

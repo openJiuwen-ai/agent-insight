@@ -79,6 +79,8 @@ OpenCode uploader 上报 `client_id`、`host.reported_ip` 和 `host.hostname`。
 
 Span 名称建议使用 `"agent {agent_name}"`；服务端以 `witty.agent.*` 或 `gen_ai.span.kind=agent|entry` 分类，不依赖这一种名称。Trace ID 必须使用 OTLP span 自带的 `traceId`，父子关系必须使用 OTLP `parentSpanId`。
 
+通用 OTLP 聚合时，Agent 容器用于计算轨迹耗时和用量，不计入工具调用次数，也不作为工具挂到模型交互下。
+
 ### Skill 调用 Span
 
 代表一次 Skill 的触发与执行。

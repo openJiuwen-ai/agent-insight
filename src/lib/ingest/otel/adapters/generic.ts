@@ -137,7 +137,7 @@ export function aggregateGenericOtelTraceEvents(sessionId: string, events: OtelT
       const interaction = assistantInteraction(event);
       interactions.push(interaction);
       if (event.spanId) assistantBySpanId.set(event.spanId, interaction);
-    } else {
+    } else if (event.kind === 'tool') {
       toolEvents.push(event);
     }
   }
