@@ -388,7 +388,8 @@ function findRoot(events: OtelTraceEvent[]): OtelTraceEvent | undefined {
   // Langfuse 按「已结束 span」增量导出：子 agent 往往先结束并先到，真正的应用根
   // span 最后才出现。父 span 尚未到达时不能把具名 agent 当作临时 root，否则它会
   // 以 isSubagent=false 短暂进入主 Agent 列表，待根 span 到达后又“消失”。
-  const topLevel = events.filter((event) => !event.parentSpanId);
+  // An all-zero OTLP parent ID denotes no valid parent. Other missing parents may arrive later.
+  const topLevel = events.filter((event) => !event.parentSpanId || event.parentSpanId === '0000000000000000');
   return byLatestEnd(topLevel.filter((event) => event.kind === 'span'))
     || byLatestEnd(topLevel);
 }
