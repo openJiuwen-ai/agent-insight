@@ -269,6 +269,9 @@ root Agent 或 Workflow 完成时会立即写入 spool 并唤醒 uploader；其�
 或周期落盘。多个进程共享同一 spool 时通过原子 rename 避免同时上传同一个文件。进程
 崩溃留下的 claim 会在超时后恢复为 `.ready`。
 
+上传线程认领文件后，即使目录内已经没有 `.ready` 文件，`flush()` 仍会等待本进程处理完
+已认领的批次。等待超时会返回 `False`。
+
 正常退出时调用：
 
 ```python
