@@ -189,6 +189,10 @@ test('Langfuse without the private app-root marker still accepts a top-level spa
   });
 
   assert.equal(aggregateOtelTraceEvents('langfuse-session', [root])?.agentName, 'plain-langfuse-root');
+  const zeroParent = { ...root, parentSpanId: '0000000000000000' };
+  assert.equal(aggregateOtelTraceEvents('langfuse-session', [zeroParent])?.agentName, 'plain-langfuse-root');
+  const waitingChild = { ...root, parentSpanId: '0000000000000001' };
+  assert.equal(aggregateOtelTraceEvents('langfuse-session', [waitingChild]), null);
 });
 
 test('Langfuse observations project into the existing agent tree without business-name rules', () => {
