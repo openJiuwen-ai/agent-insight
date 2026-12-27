@@ -29,6 +29,7 @@ import {
 import {
   invalidateLegacySessionIndexCache,
   legacySessionIndexPath,
+  readLegacyEventsForSession,
 } from "@/lib/ingest/claude-otel/legacy-session-index"
 
 const day = () => {
@@ -183,6 +184,37 @@ test("legacy 旁路索引：只线性扫一次，之后按 byte range 定点读"
   }
 })
 
+for (const resetCache of [false, true]) {
+  test(`legacy 索引：同长度改写与更大文件替换后重新定位会话（${resetCache ? "磁盘" : "内存"}）`, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spool-legacy-replace-"))
+    const file = path.join(dir, "traces.jsonl")
+    const line = (session: string, id: string) => JSON.stringify(event(session, id)) + "\n"
+    const read = (session: string) => {
+      if (resetCache) invalidateLegacySessionIndexCache(file)
+      return spanIds(readLegacyEventsForSession(file, session))
+    }
+    try {
+      fs.writeFileSync(file, line("sess-a", "a1"))
+      const original = fs.statSync(file)
+      assert.equal(read("sess-a"), "a1")
+
+      fs.writeFileSync(file, line("sess-b", "b1"))
+      const changed = new Date(original.mtimeMs + 5000)
+      fs.utimesSync(file, changed, changed)
+      assert.equal(fs.statSync(file).size, original.size)
+      assert.equal(read("sess-b"), "b1")
+
+      const replacement = path.join(dir, "new.jsonl")
+      fs.writeFileSync(replacement, line("sess-c", "c1") + line("sess-c", "c2"))
+      fs.renameSync(replacement, file)
+      assert.equal(read("sess-c"), "c1,c2")
+    } finally {
+      invalidateLegacySessionIndexCache(file)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+}
+
 test("legacy 索引：截断/替换/损坏都能安全重建，不丢事件", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spool-legacy-rebuild-"))
   try {
@@ -202,6 +234,15 @@ test("legacy 索引：截断/替换/损坏都能安全重建，不丢事件", as
     fs.writeFileSync(legacyFile, JSON.stringify(event("sess-a", "a9")) + "\n", "utf8")
     invalidateLegacySessionIndexCache()
     assert.equal(spanIds(readOtelTraceEventsForSession("sess-a", dir)), "a9", "截断后应重建索引")
+
+    // 老版本只记录扫描偏移，无法判断文件是否已被同长度内容替换。
+    fs.writeFileSync(legacySessionIndexPath(legacyFile), JSON.stringify({
+      version: 1,
+      indexedBytes: fs.statSync(legacyFile).size,
+      sessions: {},
+    }))
+    invalidateLegacySessionIndexCache(legacyFile)
+    assert.equal(spanIds(readOtelTraceEventsForSession("sess-a", dir)), "a9", "旧索引应重建")
 
     // 索引文件损坏：静默重建，不抛错
     fs.writeFileSync(legacySessionIndexPath(legacyFile), "{ 这不是 json", "utf8")
