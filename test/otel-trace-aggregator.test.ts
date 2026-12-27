@@ -21,11 +21,50 @@ import path from "node:path"
 import test from "node:test"
 
 import { getAdapter } from "@/lib/ingest/adapters/registry"
+import { normalizeOtlpTraces } from "@/lib/ingest/otel/normalize"
 import { appendOtelTraceEvents } from "@/lib/ingest/otel/spool"
 import { aggregateOtelTraceEvents, aggregateOtelTraceSession } from "@/lib/ingest/otel/aggregate"
 import { getOtelTraceAdapter, listOtelTraceAdapters } from "@/lib/ingest/otel/adapter-registry"
 import type { OtelTraceEvent } from "@/lib/ingest/otel/types"
 import { buildAgentCallTree } from "@/lib/engine/observability/agent-trace"
+
+test("GenAI execute_tool spans keep their tool identity under the parent LLM", () => {
+  const span = (spanId: string, name: string, attrs: Record<string, string>) => ({
+    traceId: "trace-tools", spanId, name,
+    attributes: Object.entries(attrs).map(([key, stringValue]) => ({ key, value: { stringValue } })),
+  })
+  const events = normalizeOtlpTraces({
+    resourceSpans: [{ scopeSpans: [{ spans: [
+      span("model", "chat", { "gen_ai.operation.name": "chat", "gen_ai.request.model": "demo" }),
+      {
+        ...span("tool", "execute_tool lookup", {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.tool.name": "lookup",
+          "gen_ai.tool.call.id": "call-1",
+          "gen_ai.tool.call.arguments": '{"key":"a"}',
+          "gen_ai.tool.call.result": "found",
+        }),
+        parentSpanId: "model",
+      },
+    ] }] }],
+  })
+  assert.deepEqual(events.map(event => event.kind), ["llm", "tool"])
+  const record = aggregateOtelTraceEvents("trace-tools", events)
+  assert.equal(record?.interactions?.length, 1)
+  const call = record?.interactions?.[0]?.tool_calls?.[0]
+  assert.equal(call?.id, "call-1")
+  assert.equal(call?.function?.name, "lookup")
+  assert.equal(call?.function?.arguments, '{"key":"a"}')
+  assert.equal(call?.output, "found")
+
+  const fallback = aggregateOtelTraceEvents("trace-tools", [
+    events[0],
+    { ...events[1], attributes: { "tool.name": "legacy", "gen_ai.tool.name": "lookup" } },
+  ])
+  const legacyCall = fallback?.interactions?.[0]?.tool_calls?.[0]
+  assert.equal(legacyCall?.id, "tool")
+  assert.equal(legacyCall?.function?.name, "legacy")
+})
 
 function traceEvent(overrides: Partial<OtelTraceEvent>): OtelTraceEvent {
   return {

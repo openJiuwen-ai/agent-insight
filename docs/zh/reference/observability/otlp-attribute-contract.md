@@ -104,6 +104,8 @@ Span 名称建议使用 `"skill {skill_name}"`；`witty.skill.name` 存在时服
 
 Span 名称建议使用 `"tool {tool_name}"`；同时兼容 `tool.name`、`tool.arguments`、`tool.result` / `tool.output` 与标准 `error.*` 属性。
 
+通用 OTLP 接入也识别 `gen_ai.operation.name=execute_tool`，例如名为 `execute_tool lookup` 的 Span。通用聚合器可从 `gen_ai.tool.name`、`gen_ai.tool.call.id`、`gen_ai.tool.call.arguments` 和 `gen_ai.tool.call.result` 读取工具名、调用 ID、参数和结果。缺少调用 ID 时仍使用 Span ID。
+
 ### LLM 请求 Span
 
 代表一次 LLM 模型推理调用。
