@@ -130,10 +130,16 @@ export function aggregateGenericOtelTraceEvents(sessionId: string, events: OtelT
   if (!ordered.length) return null;
 
   const interactions: any[] = [];
-  const assistantBySpanId = new Map<string, any>();
+  const assistantsByTrace = new Map<string, Map<string, any>>();
   const toolEvents: OtelTraceEvent[] = [];
   for (const event of ordered) {
     if (event.kind === 'llm') {
+      const traceId = event.traceId || '';
+      let assistantBySpanId = assistantsByTrace.get(traceId);
+      if (!assistantBySpanId) {
+        assistantBySpanId = new Map();
+        assistantsByTrace.set(traceId, assistantBySpanId);
+      }
       const interaction = assistantInteraction(event);
       interactions.push(interaction);
       if (event.spanId) assistantBySpanId.set(event.spanId, interaction);
@@ -144,7 +150,8 @@ export function aggregateGenericOtelTraceEvents(sessionId: string, events: OtelT
 
   for (const event of toolEvents) {
     const call = toolCall(event);
-    const host = (event.parentSpanId ? assistantBySpanId.get(event.parentSpanId) : undefined) || interactions[interactions.length - 1];
+    const assistantBySpanId = assistantsByTrace.get(event.traceId || '');
+    const host = (event.parentSpanId ? assistantBySpanId?.get(event.parentSpanId) : undefined) || interactions[interactions.length - 1];
     if (host) {
       host.tool_calls = Array.isArray(host.tool_calls) ? [...host.tool_calls, call] : [call];
     } else {

@@ -64,6 +64,8 @@ OpenCode uploader 上报 `client_id`、`host.reported_ip` 和 `host.hostname`。
 
 ## Span 属性契约
 
+同一会话可包含多条 Trace。公共聚合层按 `traceId` 和 `spanId` 的组合识别重复 Span。不同 Trace 中相同的 `spanId` 分别计数，通用适配器也在当前 Trace 内查找工具调用的显式父 Span。
+
 ### 根 Span (Agent Execution)
 
 代表一次完整的 Agent 执行（对应内部 `Session` + `Execution` 根记录）。
