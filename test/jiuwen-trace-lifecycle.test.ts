@@ -152,6 +152,25 @@ test('jiuwen aggregate: team run before its root span lands stays running', () =
     assert.equal(rec!.trace_completed_at, undefined);
 });
 
+test('jiuwen aggregate: missing or reversed end time cannot produce negative latency', () => {
+    for (const endNs of [0, 2_000_000_000, 3_000_000_000]) {
+        const rec = aggregateJiuwenOtlpFromSpans([llmSpan({ endNs })]);
+        assert.ok(rec);
+        assert.equal(rec.latency, 0);
+        assert.equal(rec.trace_completed_at, undefined);
+    }
+});
+
+test('jiuwen aggregate: an unfinished span preserves the measured trace interval', () => {
+    const rec = aggregateJiuwenOtlpFromSpans([
+        llmSpan(),
+        llmSpan({ spanId: 'l2', startNs: 8_000_000_000, endNs: 0 }),
+    ]);
+    assert.ok(rec);
+    assert.equal(rec.latency, 4);
+    assert.equal(rec.trace_completed_at, undefined);
+});
+
 test('jiuwen aggregate: single-agent run has no root span and no explicit completion', () => {
     const spans: JiuwenSpan[] = [llmSpan({ parentSpanId: undefined, attrs: { 'gen_ai.completion.0.content': 'hangzhou', 'gen_ai.request.model': 'deepseek-v4-flash' } })];
 
