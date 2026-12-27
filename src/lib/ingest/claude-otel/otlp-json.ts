@@ -258,6 +258,10 @@ function classifyOtelSpan(span: any, attributes: Record<string, any>): SpanClass
     return { recognized: true, skip: false, kind: 'agent', degraded: false };
   }
 
+  if (attributes['gen_ai.operation.name'] === 'execute_tool') {
+    return { recognized: true, skip: false, kind: 'tool', degraded: false };
+  }
+
   // span 命名检测（补充 openclaw 内置导出路径）
   if (name === 'chat') return { recognized: true, skip: false, kind: 'llm', degraded: false };
   if (name === 'execute_tool') return { recognized: true, skip: false, kind: 'tool', degraded: false };

@@ -109,15 +109,19 @@ function toolCall(event: OtelTraceEvent): any {
   const attrs = event.attributes || {};
   const created = event.startTimeMs || Date.parse(event.receivedAt) || Date.now();
   const completed = created + Math.max(0, event.latencyMs || 0);
-  const output = firstContent(attrs['output.value'], attrs['tool.output'], attrs['tool.result']);
+  const output = firstContent(
+    attrs['output.value'], attrs['tool.output'], attrs['tool.result'], attrs['gen_ai.tool.call.result'],
+  );
   const outcome = String(attrs['tool.status'] || attrs['tool.outcome'] || '').toLowerCase();
   return {
-    id: event.spanId,
+    id: attrs['gen_ai.tool.call.id'] || event.spanId,
     type: 'function',
     state: outcome === 'error' || outcome === 'failed' ? 'error' : 'success',
     function: {
-      name: attrs['tool.name'] || event.name || 'tool',
-      arguments: firstContent(attrs['tool.arguments'], attrs['input.value']) || JSON.stringify(attrs),
+      name: attrs['tool.name'] || attrs['gen_ai.tool.name'] || event.name || 'tool',
+      arguments: firstContent(
+        attrs['tool.arguments'], attrs['input.value'], attrs['gen_ai.tool.call.arguments'],
+      ) || JSON.stringify(attrs),
     },
     output,
     result: output,
