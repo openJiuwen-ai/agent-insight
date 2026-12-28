@@ -124,3 +124,25 @@ test('hardwareProfile 影响带宽建议措辞', () => {
   const bw = res.findings.find((x) => x.cls === 'bandwidth');
   assert.ok(bw?.evidence.includes('H100') && bw.evidence.includes('3350'), '证据应带入传入的硬件画像');
 });
+
+test('计数器跨重启回退时，诊断速率不为负，未回退的速率照常计算', () => {
+  const a = aggregate([
+    snap(0, {}, { 'vllm:generation_tokens_total': 100, 'vllm:prompt_tokens_total': 10, 'vllm:num_preemptions_total': 5 }),
+    snap(2000, {}, { 'vllm:generation_tokens_total': 3, 'vllm:prompt_tokens_total': 24, 'vllm:num_preemptions_total': 1 }),
+  ]);
+  assert.equal(a.genTokPerS, 0);
+  assert.equal(a.preemptRate, 0);
+  assert.equal(a.promptTokPerS, 7);
+});
+
+test('窗口命中计数回退或增量超过查询增量时，诊断命中率保持在 0 到 1 之间', () => {
+  const sample = (ts: number, queries: number, hits: number) => snap(ts, {}, {
+    'vllm:prefix_cache_queries_total': queries,
+    'vllm:prefix_cache_hits_total': hits,
+  });
+  const first = sample(0, 100, 50);
+  assert.equal(aggregate([first, sample(1000, 110, 49)]).prefixHitWindow, 0);
+  assert.equal(aggregate([first, sample(1000, 110, 61)]).prefixHitWindow, 1);
+  assert.equal(aggregate([first, sample(1000, 110, 55)]).prefixHitWindow, 0.5);
+  assert.equal(aggregate([first, sample(1000, 10, 5)]).prefixHitWindow, null);
+});

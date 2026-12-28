@@ -47,14 +47,15 @@ export function aggregate(snapshots: InfraMetricSample | InfraMetricSample[]): D
   const avg = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
 
   const dt = Math.max(1e-3, (last.tsMs - first.tsMs) / 1000);
-  const dCounter = (k: string): number => (last.counters[k] ?? 0) - (first.counters[k] ?? 0);
+  // 与历史曲线一致：重启或乱序使窗口端点计数回退时，该计数器的增量按零处理。
+  const dCounter = (k: string): number => Math.max(0, (last.counters[k] ?? 0) - (first.counters[k] ?? 0));
   const genTokPerS = dCounter('vllm:generation_tokens_total') / dt;
   const promptTokPerS = dCounter('vllm:prompt_tokens_total') / dt;
   const preemptRate = dCounter('vllm:num_preemptions_total') / dt;
 
   const dPrefixQ = dCounter('vllm:prefix_cache_queries_total');
   const dPrefixH = dCounter('vllm:prefix_cache_hits_total');
-  const prefixHitWindow = dPrefixQ > 0 ? dPrefixH / dPrefixQ : null;
+  const prefixHitWindow = dPrefixQ > 0 ? Math.min(1, dPrefixH / dPrefixQ) : null;
   const lifeQ = last.counters['vllm:prefix_cache_queries_total'] ?? 0;
   const prefixHitLifetime = lifeQ > 0 ? (last.counters['vllm:prefix_cache_hits_total'] ?? 0) / lifeQ : null;
 
