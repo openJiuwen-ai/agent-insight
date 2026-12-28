@@ -301,7 +301,7 @@ Dify 1.18.0 原生 OTLP（非应用内 Langfuse SDK）由 `service.name=langgeni
 | `node.type` / `node.execution_id` | 业务节点类型及执行身份；LLM、Tool、控制流分别处理 |
 | `gen_ai.input.messages`，回退 `gen_ai.prompt` | 保留 role 的文本请求消息 |
 | `gen_ai.completion` / `output.value.text` | 模型正文；End 节点输出作为工作流结果 |
-| `gen_ai.request.model`、`gen_ai.usage.input_tokens/output_tokens/total_tokens` | 模型和 LLM 节点用量；控制流不累加 Token |
+| `gen_ai.request.model`、`gen_ai.usage.input_tokens/output_tokens/total_tokens` | 仅累加 LLM 节点的用量。非有限的输入、输出计数按 0 处理，总量非有限时回退到输入与输出之和 |
 | `status.code/message`、`events` | 节点状态、错误描述与原始事件；缓存在规范事件中 |
 | Start `output.value` 中 `sys.*` | 原生运行与会话标识，保留于节点输出，当前不跨 Trace 合并 |
 | `services.workflow_run_agg.WorkflowRunAgg.run` | Workflow 执行范围；根 Span 结束并有 End 节点或显式错误才标记完成 |
