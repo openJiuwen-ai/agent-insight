@@ -90,7 +90,10 @@ export function normalizeDifyOtlpTraces(
           if (!failed && a['dify.span.ended']) a['agent.insight.status'] = 'success';
         }
         if (span.events?.length) a['dify.span.events'] = span.events;
-        const count = (key: string) => Math.max(0, Number(a[key]) || 0);
+        const count = (key: string) => {
+          const value = Number(a[key]);
+          return Number.isFinite(value) ? Math.max(0, value) : 0;
+        };
         const input = count('gen_ai.usage.input_tokens');
         const output = count('gen_ai.usage.output_tokens');
         events.push({

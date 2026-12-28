@@ -132,3 +132,14 @@ test('Dify Workflow without an outer model preserves the Start question in its r
   const projection = buildLangfuseAgentTrace(record.langfuseTraceNodes!, sessionId);
   assert.equal(projection.interactions.find(i => i.role === 'user')?.content, 'hello');
 });
+
+test('Dify ignores non-finite token counts without losing valid usage', () => {
+  const events = normalized([
+    span('first', 'llm', { 'gen_ai.usage.input_tokens': 'Infinity', 'gen_ai.usage.output_tokens': 3 }),
+    span('second', 'llm', { 'gen_ai.usage.input_tokens': '5', 'gen_ai.usage.output_tokens': '1e999', 'gen_ai.usage.total_tokens': 'Infinity' }),
+  ]);
+  const record = aggregateOtelTraceEvents(sessionId, events)!;
+  assert.equal(record.input_tokens, 5);
+  assert.equal(record.output_tokens, 3);
+  assert.equal(record.tokens, 8);
+});
