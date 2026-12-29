@@ -844,3 +844,35 @@ test("automatic Memory Agent stays pending when two parent roots are plausible",
   assert.equal(memoryRoot?.sessionId, "pending:memory-ambiguous:turn:memory-turn")
   assert.equal(memoryRoot?.kind, "agent")
 })
+
+test("nested fork sessions keep the root execution and the immediate parent span", async () => {
+  const { core, writer } = createCore()
+  await core.processHook(hook("SessionStart"))
+  await core.processHook(hook("UserPromptSubmit", { prompt: "delegate" }))
+  const worker = { agent_id: "worker-session", agent_type: "worker" }
+  const child = { session_id: "worker-session", turn_id: "worker-turn" }
+  const reviewer = { ...child, agent_id: "review-session", agent_type: "reviewer" }
+  await core.processHook(hook("SubagentStart", worker))
+  await core.processHook(hook("UserPromptSubmit", { ...child, prompt: "review changes" }))
+  await core.processHook(hook("SubagentStart", reviewer))
+  await core.processOtel(otlpLogs("codex.sse_event", {
+    "conversation.id": "review-session",
+    "turn.id": "review-turn",
+    kind: "response.completed",
+    response_id: "review-response",
+    input_token_count: 10,
+    output_token_count: 5,
+  }))
+  await core.processHook(hook("SubagentStop", reviewer))
+  await core.processHook(hook("SubagentStop", worker))
+
+  const root = writer.events.find((event) => event.kind === "agent")
+  const outer = writer.events.find((event) => event.name === "agent.worker")
+  const inner = writer.events.find((event) => event.name === "agent.reviewer")
+  const llm = writer.events.find((event) => event.kind === "llm")
+  assert.ok(root && outer && inner && llm)
+  assert.equal(outer.parentSpanId, root.spanId)
+  assert.equal(inner.parentSpanId, outer.spanId)
+  assert.equal(llm.parentSpanId, inner.spanId)
+  assert.deepEqual([...new Set(writer.events.map((event) => event.sessionId))], [root.sessionId])
+})

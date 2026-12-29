@@ -760,6 +760,7 @@ class CodexTraceCore {
           this.parentTurnForSubagent(session, input.turn_id, timestampMs)
         : this.parentTurnForSubagent(session, input.turn_id, timestampMs);
       turn.updatedAt = timestampMs;
+      const scope = this.scopeFor(session, turn);
       if (!agent) {
         const parentId = asString(input.parent_agent_id) || turn.activeAgentId || "root";
         const parent = session.agents.get(parentId);
@@ -768,7 +769,7 @@ class CodexTraceCore {
           parentId,
           name: asString(input.agent_type || input.subagent_type) || "subagent",
           spanId: stableSpanId(session.sessionId, "agent", agentId),
-          parentSpanId: parent?.spanId || turn.rootSpanId,
+          parentSpanId: parent?.spanId || scope.rootSpanId,
           startedAt: timestampMs,
           input: input.prompt || input.task || input.description,
           parentTurnId: turn.turnId,
@@ -787,7 +788,7 @@ class CodexTraceCore {
         // fork 自身随后产生的 Hook/OTel 事件会直接流入这个 TASK 节点，而不再另起主任务。
         const delegatedSession = this.ensureSession(agentId, { timestampMs });
         const delegatedParent = {
-          executionId: turn.executionId,
+          executionId: scope.executionId,
           rootSpanId: agent.spanId,
           parentSpanId: agent.parentSpanId,
           name: agent.name,
