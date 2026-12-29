@@ -326,7 +326,7 @@ function transformSingle(spans: JiuwenSpan[], taskId: string, query: string, use
     });
     interactions.push({
       role: 'assistant', content, tool_calls: tcs,
-      usage: { input: pt, output: ct, total: tt }, modelID: model, agent: agentName,
+      usage: { input: pt, output: ct, total: tt }, modelID: String(a['gen_ai.request.model'] || ''), agent: agentName,
       timeInfo: { created: toMs(s.startNs), completed: toMs(s.endNs) },
     });
   }

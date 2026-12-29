@@ -123,3 +123,15 @@ test('team run still names the main agent after the leader (regression)', () => 
     assert.equal(rec!.agentName, 'TeamLeader');
     assert.ok((rec!.agents as string[]).includes('TeamLeader'));
 });
+
+test('single-agent interactions do not inherit the previous model when the attribute is missing', () => {
+    const first = singleLlmSpan({ 'gen_ai.request.model': 'model-a' });
+    const second = { ...singleLlmSpan(), spanId: 'l2', startNs: first.endNs, endNs: 9_000_000_000 };
+    delete second.attrs['gen_ai.request.model'];
+
+    const rec = aggregateJiuwenOtlpFromSpans([first, second]);
+    assert.ok(rec);
+    const interactions = rec.interactions as Array<{ role?: string; modelID?: string }>;
+    assert.deepEqual(interactions.filter(i => i.role === 'assistant').map(i => i.modelID), ['model-a', '']);
+    assert.equal(rec.model, 'model-a');
+});
