@@ -10,6 +10,10 @@ changefreq: monthly
 
 ## Entry points
 
+### 通用 Agent 的流式交互
+
+`POST /api/agent/stream` 通过 SSE 发送授权请求和问题，客户端通过 `POST /api/agent/respond` 应答。请求中断或客户端取消读取后，该流会清理尚未应答的交互。后台任务随后发出的授权请求立即返回 `reject`，问题立即返回 `null`，无需等待交互超时。关闭交互流不会强制停止已经启动的后台任务。
+
 ### 实验第二步环境准备
 
 ```text

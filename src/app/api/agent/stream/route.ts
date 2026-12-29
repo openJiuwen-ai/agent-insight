@@ -61,6 +61,7 @@ export async function POST(request: Request) {
   const streamId = randomUUID();
   const liveRequestIds = new Set<string>();
   const encoder = new TextEncoder();
+  let closeStream: (reason: string) => void;
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -73,9 +74,12 @@ export async function POST(request: Request) {
           /* controller closed */
         }
       };
-      const close = () => {
+      const onAbort = () => closeStream('client disconnected');
+      closeStream = (reason) => {
         if (closed) return;
         closed = true;
+        request.signal.removeEventListener('abort', onAbort);
+        if (liveRequestIds.size > 0) cancelStream(streamId, reason);
         try {
           controller.close();
         } catch {
@@ -83,16 +87,8 @@ export async function POST(request: Request) {
         }
       };
 
-      // 客户端断连：取消所有未应答的交互（让 runner 拿到 reject 并降级）
-      const onAbort = () => {
-        cancelStream(streamId, 'client disconnected');
-        close();
-      };
-      try {
-        request.signal.addEventListener('abort', onAbort, { once: true });
-      } catch {
-        /* ignore */
-      }
+      if (request.signal.aborted) return onAbort();
+      request.signal.addEventListener('abort', onAbort, { once: true });
 
       send('ready', { streamId, user });
 
@@ -112,6 +108,7 @@ export async function POST(request: Request) {
         onTodo: (e) => send('todo', e),
         onFileEdited: (e) => send('file_edited', e),
         onPermission: async (e) => {
+          if (closed) return 'reject';
           send('permission', {
             requestId: e.id,
             title: e.title,
@@ -143,6 +140,7 @@ export async function POST(request: Request) {
           }
         },
         onQuestion: async (e) => {
+          if (closed) return null;
           send('question', {
             requestId: e.id,
             questions: e.questions,
@@ -214,14 +212,10 @@ export async function POST(request: Request) {
         .catch((err) => {
           send('error', { message: err instanceof Error ? err.message : String(err) });
         })
-        .finally(() => {
-          // 兜底：清掉所有还没应答的请求
-          if (liveRequestIds.size > 0) cancelStream(streamId, 'run finished');
-          close();
-        });
+        .finally(() => closeStream('run finished'));
     },
     cancel() {
-      cancelStream(streamId, 'stream cancelled');
+      closeStream('stream cancelled');
     },
   });
 
