@@ -29,8 +29,15 @@ export function deltaHist(cur: Histogram | undefined, prev: Histogram | undefine
   if (!prev) return undefined;
   const dCount = cur.count - prev.count;
   if (dCount <= 0) return undefined;
+  // 桶边界变化时，新桶的累计值不能当成本窗口增量。等下一对可比样本再算分位。
+  if (cur.buckets.length !== prev.buckets.length) return undefined;
   const prevByLe = new Map(prev.buckets.map((b) => [b.le, b.count]));
-  const buckets = cur.buckets.map((b) => ({ le: b.le, count: Math.max(0, b.count - (prevByLe.get(b.le) ?? 0)) }));
+  const buckets: Histogram['buckets'] = [];
+  for (const { le, count } of cur.buckets) {
+    const previous = prevByLe.get(le);
+    if (previous === undefined) return undefined;
+    buckets.push({ le, count: Math.max(0, count - previous) });
+  }
   return { buckets, sum: cur.sum - prev.sum, count: dCount };
 }
 
