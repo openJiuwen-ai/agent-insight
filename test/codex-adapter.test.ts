@@ -1714,3 +1714,41 @@ test("Codex tree keeps usage for textless LLM turns", () => {
   assert.equal(llm?.usage?.total, 126)
   assert.equal(tree?.stats.totalTokens, 126)
 })
+
+test("Codex shell Hook exit codes reach OTLP spans and the tool error count", async () => {
+  const { CodexTraceCore } = require("../scripts/agent-trace-collectors/codex/codex-trace-core.cjs")
+  const captured: Record<string, unknown>[] = []
+  const writer = {
+    async append(event: Record<string, unknown>) {
+      captured.push(event)
+      return event
+    },
+  }
+  const core = new CodexTraceCore({ writer })
+  const context = { session_id: "shell-session", turn_id: "turn-1" }
+  await core.processHook({ ...context, hook_event_name: "UserPromptSubmit", prompt: "inspect" })
+  const results = [
+    { tool_name: "Bash", tool_response: { exit_code: 2 } },
+    { tool_name: "exec_command", exit_code: 127 },
+    { tool_name: "Bash", tool_response: { exit_code: 0 } },
+    { tool_name: "Bash", tool_response: { output: "pending" } },
+    { tool_name: "Bash", exit_code: 0, is_error: true },
+    { tool_name: "read_file", tool_response: { exit_code: 2 } },
+    { tool_name: "Bash", metadata: { serverName: "fixture", toolName: "Bash" }, exit_code: 2 },
+  ]
+  for (const [index, result] of results.entries()) {
+    await core.processHook({
+      ...context,
+      ...result,
+      hook_event_name: "PostToolUse",
+      tool_use_id: "call-" + index,
+    })
+  }
+
+  const tools = captured.filter((event) => event.kind === "tool" || event.kind === "mcp")
+  const spans = canonicalEventsToOtlp(tools).resourceSpans[0].scopeSpans[0].spans
+  assert.deepEqual(spans.map((span: { status: { code: number } }) => span.status.code), [2, 2, 1, 1, 2, 1, 1])
+  const record = aggregateOtelTraceEvents("shell-session:turn:turn-1", normalize(captured))
+  assert.equal(record?.tool_call_count, 7)
+  assert.equal(record?.tool_call_error_count, 3)
+})
