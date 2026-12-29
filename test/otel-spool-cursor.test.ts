@@ -85,6 +85,45 @@ test("OTel spool cursor: reads only newline-committed JSONL rows", () => {
   }
 })
 
+test("OTel spool cursor: resumes at the next row after malformed UTF-8 at a page boundary", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "otel-spool-cursor-page-"))
+  try {
+    const file = path.join(dir, "events.jsonl")
+    const prefix = Buffer.from('{"sessionId":"first"}\n')
+    const malformed = Buffer.from([0xff, 0x0d, 0x0a])
+    const next = Buffer.from('{"sessionId":"下一条"}\n')
+    fs.writeFileSync(file, Buffer.concat([prefix, malformed, next]))
+
+    const page = readNewLinesSince(file, { bytes: prefix.length }, 1)
+    assert.equal(page.parseErrors, 1)
+    const resumed = readNewLinesSince(file, page.nextCursor, 1)
+    assert.deepEqual(resumed.events, [{ sessionId: "下一条" }])
+    assert.equal(page.nextCursor.bytes, prefix.length + malformed.length)
+    assert.equal(resumed.nextCursor.bytes, fs.statSync(file).size)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("OTel spool cursor: a damaged row across chunks does not replay committed events", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "otel-spool-cursor-chunk-"))
+  try {
+    const file = path.join(dir, "events.jsonl")
+    const first = Buffer.from('{"sessionId":"ok"}\n')
+    const damaged = Buffer.alloc(1024 * 1024 - first.length, 0x61)
+    damaged[damaged.length - 1] = 0xe4
+    fs.writeFileSync(file, Buffer.concat([first, damaged, Buffer.from("\n")]))
+
+    const page = readNewLinesSince(file)
+    assert.equal(page.parseErrors, 1)
+    assert.deepEqual(page.events, [{ sessionId: "ok" }])
+    assert.deepEqual(readNewLinesSince(file, page.nextCursor).events, [])
+    assert.equal(page.nextCursor.bytes, fs.statSync(file).size)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("OTel spool cursor: skips malformed committed rows and still advances", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "otel-spool-cursor-bad-"))
   try {
