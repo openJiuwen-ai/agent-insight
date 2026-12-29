@@ -26,6 +26,7 @@ import { aggregate, diagnose } from '@/lib/infra/diagnose';
 import { histAvg, histQuantile } from '@/lib/ingest/vllm/prom-text';
 import { scrapeVllmTarget } from '@/lib/ingest/vllm/scrape';
 import type { InfraMetricSample } from '@/lib/infra/types';
+import { formatLatency } from './infra-vllm-latency';
 
 const BASE = process.env.VLLM_TARGET || 'http://100.125.177.5:8000';
 const MODEL = process.env.VLLM_MODEL || 'Qwen3-Coder-30B-A3B-Instruct-FP8';
@@ -71,8 +72,8 @@ async function main(): Promise<void> {
         `waiting=${snap.gauges['vllm:num_requests_waiting']} ` +
         `kv=${((snap.gauges['vllm:kv_cache_usage_perc'] ?? 0) * 100).toFixed(1)}% ` +
         `gen_tok=${snap.counters['vllm:generation_tokens_total'] ?? 0} ` +
-        `ttft_p95=${ttft ? (histQuantile(ttft, 0.95) ?? 0).toFixed(2) : 'n/a'}s ` +
-        `itl_avg=${itl ? ((histAvg(itl) ?? 0) * 1000).toFixed(1) : 'n/a'}ms`,
+        `ttft_p95=${formatLatency(histQuantile(ttft, 0.95), 's', 2)} ` +
+        `itl_avg=${formatLatency(histAvg(itl), 'ms', 1)}`,
       );
     }
     await sleep(1500);

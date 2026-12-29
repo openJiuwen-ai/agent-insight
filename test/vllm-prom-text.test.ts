@@ -27,6 +27,17 @@ import {
   parsePromText,
 } from '@/lib/ingest/vllm/prom-text';
 import type { Histogram } from '@/lib/infra/types';
+import { formatLatency } from '../scripts/infra-vllm-latency';
+
+test('vLLM 采样输出区分无样本和实测零延迟，保留秒与毫秒精度', () => {
+  const empty: Histogram = { buckets: [], sum: 0, count: 0 };
+  assert.equal(formatLatency(histAvg(empty), 'ms', 1), 'n/a');
+  assert.equal(formatLatency(histQuantile(empty, 0.95), 's', 2), 'n/a');
+  assert.equal(formatLatency(histAvg(undefined), 's', 3), 'n/a');
+  assert.equal(formatLatency(histAvg({ ...empty, count: 1 }), 's', 3), '0.000s');
+  assert.equal(formatLatency(0.0125, 'ms', 1), '12.5ms');
+  assert.equal(formatLatency(1.234, 's', 2), '1.23s');
+});
 
 // 夹具 = 真实 GX10 vLLM /metrics 抓取（model = Qwen3-Coder-30B-A3B-Instruct-FP8）。
 const FIXTURE = readFileSync(
