@@ -37,6 +37,8 @@ Agent 概览沿用原 Agent 管理页面，用于查看平台识别到的 Agent�
 
 推理 Infra 用于登记和观测 vLLM / OpenAI 兼容推理服务的 Prometheus 或 OTLP 指标。平台会把执行记录中的真实 endpoint 与已注册 infra 源关联，在 Trace 详情的 Infra tab 中展示 session 时间窗内的诊断结论、瓶颈类型和指标曲线。
 
+运行 `infra-vllm-probe.ts` 或 `infra-vllm-loadcheck.ts` 时，首个 Token 延迟（TTFT）或 Token 间延迟（ITL）的直方图缺失或样本数为零，对应采样值显示为 `n/a`。实测为零的延迟仍显示数值和单位。
+
 ## 推荐使用顺序
 
 大多数问题可按以下顺序处理：
