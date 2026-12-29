@@ -550,7 +550,8 @@ export function aggregateQwenCodeTraceEvents(sessionId: string, events: OtelTrac
       : undefined,
   )));
   interactions.push(...skills.map((event) => skillInteraction(event, selectedModel)));
-  interactions.push(...tools.map((event) => toolInteraction(event, selectedModel)));
+  const toolInteractions = tools.map((event) => toolInteraction(event, selectedModel));
+  interactions.push(...toolInteractions);
   if (finalResult) {
     interactions.push({
       role: 'assistant',
@@ -601,10 +602,7 @@ export function aggregateQwenCodeTraceEvents(sessionId: string, events: OtelTrac
     agent: rootAgentName,
     agentName: rootAgentName,
     tool_call_count: tools.length,
-    tool_call_error_count: tools.filter((event) => {
-      const attrs = event.attributes || {};
-      return String(attrs['tool.status'] || '').toLowerCase() === 'error' || attrs['error.message'] !== undefined;
-    }).length,
+    tool_call_error_count: toolInteractions.filter((item) => item.tool_calls[0].state === 'error').length,
     llm_call_count: llmCalls.length + subagents.reduce((sum, event) => sum + (Number(event.attributes?.['agent.llm_call_count']) || 0), 0),
     interactions,
   };

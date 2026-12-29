@@ -852,3 +852,35 @@ test('QwenCode adapter retains Team lifecycle actions as part of the root trace'
   assert.equal(record.tool_call_count, 1);
   assert.equal(tree.events.find((item) => item.kind === 'tool')?.name, 'team_create');
 });
+
+test('QwenCode counts failed tools exactly once using the state shown in interactions', () => {
+  const tools = [
+    { 'tool.status': 'failed' },
+    { success: false },
+    { success: 'false' },
+    { 'tool.failure_kind': 'timeout' },
+    { 'exception.message': 'interrupted' },
+    { 'tool.status': 'error', 'error.message': 'not found' },
+    { 'tool.status': 'ok', 'error.message': '' },
+  ].map((attributes, index) => event({
+    spanId: 'tool-' + index,
+    kind: 'tool',
+    name: 'tool.read_file',
+    attributes: { 'agent.insight.trace_type': 'tool', 'tool.name': 'read_file', ...attributes },
+  }));
+  const skill = event({
+    spanId: 'skill',
+    kind: 'tool',
+    attributes: { 'agent.insight.trace_type': 'skill', 'skill.name': 'demo', 'tool.status': 'error' },
+  });
+  const record = aggregateOtelTraceEvents('qwen-session', [...tools, tools[0], skill]);
+  assert.ok(record);
+  const states: string[] = [];
+  for (const item of record.interactions ?? []) {
+    const call = item.tool_calls?.[0];
+    if (call?.function.name === 'read_file') states.push(call.state);
+  }
+  assert.deepEqual(states, ['error', 'error', 'error', 'error', 'error', 'error', 'success']);
+  assert.equal(record.tool_call_count, 7);
+  assert.equal(record.tool_call_error_count, 6);
+});
