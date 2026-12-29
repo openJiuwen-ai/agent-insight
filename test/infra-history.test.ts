@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildHistorySeries } from '@/lib/infra/history';
+import { buildExportRows, buildHistorySeries } from '@/lib/infra/history';
 import type { Histogram, InfraMetricSample } from '@/lib/infra/types';
 
 // hc = 累计完成数（相邻样本不同 → 直方图差分非零）；单桶 le=p
@@ -81,6 +81,28 @@ test('延迟分位用窗口差分而非累计：反映新请求而非历史全�
   // prev: 全 100 个都 ≤1s；cur: 新增 2 个落在 (1,2] → 累计 p95 仍≈快, 窗口 p95 应≈慢(>1.5)
   const series = buildHistorySeries([mk(0, 100, 100), mk(2000, 100, 102)]);
   assert.ok(series[1].e2eP95 != null && series[1].e2eP95 > 1.5, `窗口 p95 应反映慢的新请求，实际=${series[1].e2eP95}`);
+});
+
+test('TTFT 桶边界变化时只留空跨界窗口，下一帧恢复曲线和导出分位', () => {
+  const samples = [100, 101, 102].map((count, i) => snap(i * 2000, 0, 0, 0, 0, 0, count));
+  const key = 'vllm:time_to_first_token_seconds';
+  samples[1].histograms[key] = hist(1, 101);
+  samples[2].histograms[key] = hist(1, 102);
+
+  const series = buildHistorySeries(samples);
+  const rows = buildExportRows(samples);
+  assert.equal(series[1].ttftP95, null);
+  assert.deepEqual(rows[1].ttft, { p50: null, p95: null, p99: null });
+  assert.ok(series[1].queueP95 != null);
+  assert.equal(series[2].ttftP95, 0.95);
+  assert.equal(rows[2].ttft.p95, 0.95);
+});
+
+test('TTFT 删除一个桶时不跨两种分桶方式计算分位', () => {
+  const before = snap(0, 0, 0, 0, 0, 0, 10);
+  before.histograms['vllm:time_to_first_token_seconds'].buckets.unshift({ le: 0.4, count: 3 });
+  const after = snap(2000, 0, 0, 0, 0, 0, 11);
+  assert.equal(buildHistorySeries([before, after])[1].ttftP95, null);
 });
 
 test('窗口内无新完成请求 → 延迟分位留空(null)，不显示陈旧累计值', () => {
