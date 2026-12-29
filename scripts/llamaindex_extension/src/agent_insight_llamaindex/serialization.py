@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -183,6 +184,8 @@ def extract_usage(value: Any) -> dict[str, int]:
         def number(*names: str, _usage: dict[str, Any] = usage) -> int:
             for name in names:
                 raw = _usage.get(name)
+                if isinstance(raw, bool) or (isinstance(raw, float) and not math.isfinite(raw)):
+                    continue
                 if isinstance(raw, (int, float)):
                     return max(0, int(raw))
             return 0
