@@ -98,3 +98,29 @@ test("per-step: skill_tool input/output preserved on its turn", () => {
   assert.match(skill.function.arguments, /system-resource-check/)
   assert.match(skill.output, /CPU\/内存检查/)
 })
+
+test("single-agent: read current token fields when legacy fields and total are absent", () => {
+  const call = span({ name: "llm.call", startNs: 100, endNs: 150, attrs: {
+    "gen_ai.usage.input_tokens": 11, "gen_ai.usage.output_tokens": 7,
+  } })
+  const rec = aggregateJiuwenOtlpFromSpans([call])!
+  assert.deepEqual([rec.input_tokens, rec.output_tokens, rec.tokens], [11, 7, 18])
+  assert.deepEqual(rec.interactions.find((it: any) => it.usage)?.usage, { input: 11, output: 7, total: 18 })
+})
+
+test("team: explicit zero takes precedence over the legacy input count", () => {
+  const call = llm(100, 9, 3, "done")
+  call.attrs["gen_ai.usage.input_tokens"] = 0
+  call.attrs["gen_ai.usage.total_tokens"] = 3
+  const team = span({ name: "team.demo", startNs: 50, endNs: 200 })
+  const rec = aggregateJiuwenOtlpFromSpans([team, call])!
+  assert.deepEqual([rec.input_tokens, rec.output_tokens, rec.tokens], [0, 3, 3])
+})
+
+test("task: prefer current output without adding the legacy count or replacing the reported total", () => {
+  const steps = spans()
+  steps[0].attrs["gen_ai.usage.output_tokens"] = 15
+  steps[0].attrs["gen_ai.usage.total_tokens"] = 1020
+  const rec = aggregateJiuwenOtlpFromSpans(steps)!
+  assert.deepEqual([rec.input_tokens, rec.output_tokens, rec.tokens], [4600, 105, 4710])
+})

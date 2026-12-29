@@ -120,6 +120,8 @@ Span 名称建议使用 `"tool {tool_name}"`；同时兼容 `tool.name`、`tool.
 
 Span 名称约定：`"llm {model_name}"`。
 
+Jiuwen 的 `llm.call` Span 在单 Agent、团队和任务聚合中都按上表分别选择输入和输出字段。当前字段为 0 时保留 0，缺失时才读取对应的旧字段。新旧字段不重复累加。
+
 ### 子 Agent Span
 
 代表主 Agent 委派给子 Agent 的执行。
