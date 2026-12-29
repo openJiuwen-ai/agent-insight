@@ -156,6 +156,7 @@ export async function POST(
               try {
                 const reader = logStream.getReader();
                 const decoder = new TextDecoder();
+                let partialLine = '';
                 let done = false;
                 
                 interactionData.responseMessage.reasoning_content = ''; 
@@ -163,9 +164,11 @@ export async function POST(
                 while (!done) {
                     const { value, done: doneReading } = await reader.read();
                     done = doneReading;
-                    if (value) {
-                         const chunk = decoder.decode(value, { stream: true });
-                         const lines = chunk.split('\n');
+                    if (value || done) {
+                         // Network chunks can split both UTF-8 characters and JSON lines.
+                         const lines = decoder.decode(value, { stream: !done }).split('\n');
+                         lines[0] = partialLine + lines[0];
+                         partialLine = done ? '' : (lines.pop() ?? '');
                          for (const line of lines) {
                             if (line.trim().startsWith('data: ')) {
                                 const dataStr = line.trim().substring(6);
