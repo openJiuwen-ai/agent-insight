@@ -857,17 +857,23 @@ export function readNewLinesSince<T = unknown>(
     while (offset < stat.size && !reachedLimit) {
       const bytesRead = fs.readSync(fd, buffer, 0, Math.min(buffer.length, stat.size - offset), offset);
       if (bytesRead <= 0) break;
+      const chunk = buffer.subarray(0, bytesRead);
+      const chunkStart = offset;
       offset += bytesRead;
-      pending += decoder.write(buffer.subarray(0, bytesRead));
+      pending += decoder.write(chunk);
       const lines = pending.split('\n');
       pending = lines.pop() ?? '';
 
+      let newline = -1;
       for (const line of lines) {
         if (lineCount >= maxLines) {
           reachedLimit = true;
           break;
         }
-        nextBytes += Buffer.byteLength(line, 'utf8') + 1;
+        // A replacement character can encode to more bytes than the damaged input.
+        // Each decoded newline corresponds to one LF in this chunk, even for split rows.
+        newline = chunk.indexOf(0x0a, newline + 1);
+        nextBytes = chunkStart + newline + 1;
         if (!line.trim()) continue;
         lineCount += 1;
         try {
