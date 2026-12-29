@@ -153,10 +153,12 @@ export function aggregateWorkBuddyOtelTraceEvents(
   ) || 'WorkBuddy session';
 
   const interactions: AnyObj[] = [];
-  const assistantBySpanId = new Map<string, AnyObj>();
-  // 记录每个 assistant 的起始时间，供工具按时间就近归属（WorkBuddy 的 function/generation
-  // span 都平级挂在 agent 之下，工具与其对应的那次 LLM 之间没有父子链，只能靠时间还原）。
-  const assistantsByStart: Array<{ interaction: AnyObj; startMs: number }> = [];
+  // WorkBuddy 的 function 和 generation 常平级挂在 agent 下。并行 Trace 的时间可能重叠，
+  // 因此显式父节点和时间回退都只在工具所属的 Trace 内查找。
+  const assistantsByTrace = new Map<string | undefined, {
+    bySpanId: Map<string, AnyObj>;
+    byStart: Array<{ interaction: AnyObj; startMs: number }>;
+  }>();
 
   // 每个 root（一次 trace = 一轮对话）先落一条 user 交互，再挂该轮的 assistant / 工具。
   const emittedUserPrompts = new Set<string>();
@@ -210,26 +212,33 @@ export function aggregateWorkBuddyOtelTraceEvents(
     const promptInput = firstText(attrs['input.value']);
     if (promptInput) interaction.requestMessages = [{ role: 'user', content: promptInput }];
     interactions.push(interaction);
-    if (event.spanId) assistantBySpanId.set(event.spanId, interaction);
-    assistantsByStart.push({ interaction, startMs: started });
+    let group = assistantsByTrace.get(event.traceId);
+    if (!group) {
+      group = { bySpanId: new Map(), byStart: [] };
+      assistantsByTrace.set(event.traceId, group);
+    }
+    if (event.spanId) group.bySpanId.set(event.spanId, interaction);
+    group.byStart.push({ interaction, startMs: started });
   }
 
-  // assistant 按起始时间升序，便于「就近上一次 LLM」归属。
-  assistantsByStart.sort((a, b) => a.startMs - b.startMs);
-  const hostForToolByTime = (toolStartMs: number): AnyObj | undefined => {
+  for (const group of assistantsByTrace.values()) group.byStart.sort((a, b) => a.startMs - b.startMs);
+  const hostForTool = (event: OtelTraceEvent): AnyObj | undefined => {
+    const group = assistantsByTrace.get(event.traceId);
+    if (!group) return undefined;
+    const parent = event.parentSpanId ? group.bySpanId.get(event.parentSpanId) : undefined;
+    if (parent) return parent;
+    const toolStartMs = event.startTimeMs || Date.parse(event.receivedAt) || 0;
     let chosen: AnyObj | undefined;
-    for (const entry of assistantsByStart) {
+    for (const entry of group.byStart) {
       if (entry.startMs <= toolStartMs) chosen = entry.interaction;
       else break;
     }
-    return chosen || assistantsByStart[assistantsByStart.length - 1]?.interaction;
+    return chosen || group.byStart[group.byStart.length - 1]?.interaction;
   };
 
   for (const event of toolEvents) {
     const call = toolCall(event);
-    const toolStartMs = event.startTimeMs || Date.parse(event.receivedAt) || 0;
-    const host = (event.parentSpanId ? assistantBySpanId.get(event.parentSpanId) : undefined) ||
-      hostForToolByTime(toolStartMs);
+    const host = hostForTool(event);
     if (host) {
       host.tool_calls = Array.isArray(host.tool_calls) ? [...host.tool_calls, call] : [call];
     } else {
@@ -237,6 +246,7 @@ export function aggregateWorkBuddyOtelTraceEvents(
         role: 'assistant',
         content: '',
         agent: agentName,
+        traceId: event.traceId,
         timestamp: toIso(event.startTimeMs || Date.parse(event.receivedAt) || Date.now()),
         tool_calls: [call],
       });

@@ -1068,3 +1068,43 @@ test("WorkBuddy JSONL traces: 待补采归属不被 5000 条上限淘汰，完�
     await fsp.rm(root, { recursive: true, force: true })
   }
 })
+
+test("WorkBuddy round-trip: 并行 Trace 的工具仅按本 Trace 内的时间归属", () => {
+  const other = workbuddyTrace({
+    traceId: "trace-parallel", start: "2026-09-06T00:00:01.500Z", prompt: "并行任务", completion: "并行回答",
+  })
+  const { record } = roundTrip([interleavedTrace(), other], "sess-parallel")
+  assert.ok(record)
+  const assistants = record.interactions?.filter((i: any) => i.role === "assistant") ?? []
+  assert.deepEqual(assistants.map((i: any) => [i.content, i.tool_calls?.[0]?.function?.name]), [
+    ["回答1", "ToolA"], ["并行回答", undefined], ["回答2", "ToolB"],
+  ])
+  assert.equal(record.tool_call_count, 2)
+})
+
+test("WorkBuddy round-trip: 缺少模型调用的 Trace 不把工具挂到另一轮回答", () => {
+  const first = workbuddyTrace({ traceId: "trace-first", start: "2026-09-06T00:00:00.000Z", prompt: "第一轮" })
+  const partial = interleavedTrace()
+  partial.spans = partial.spans.filter(span => span.type !== "generation")
+  const { record, events } = roundTrip([first, partial], "sess-partial")
+  assert.ok(record)
+  const assistants = record.interactions?.filter((i: any) => i.role === "assistant") ?? []
+  assert.equal(assistants.find((i: any) => i.content)?.tool_calls?.length ?? 0, 0)
+  const toolTrace = events.find(event => event.kind === "tool")?.traceId
+  assert.ok(toolTrace)
+  const standalone = assistants.filter((i: any) => i.traceId === toolTrace)
+  assert.deepEqual(standalone.map((i: any) => i.tool_calls?.[0]?.function?.name), ["ToolA", "ToolB"])
+  assert.equal(record.llm_call_count, 1)
+})
+
+test("WorkBuddy round-trip: 同一 Trace 内显式父模型优先于较近的模型", () => {
+  const doc = interleavedTrace()
+  const tool = doc.spans.find(span => span.name === "ToolB")
+  assert.ok(tool)
+  tool.parentId = "trace-seq-gen1"
+  const { record } = roundTrip([doc], "sess-parent")
+  assert.ok(record)
+  const assistants = record.interactions?.filter((i: any) => i.role === "assistant") ?? []
+  assert.deepEqual(assistants[0].tool_calls?.map((call: any) => call.function.name), ["ToolA", "ToolB"])
+  assert.equal(assistants[1].tool_calls?.length ?? 0, 0)
+})

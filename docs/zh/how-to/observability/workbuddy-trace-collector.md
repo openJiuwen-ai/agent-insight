@@ -31,6 +31,8 @@ WorkBuddy 是腾讯的闭源 Electron 桌面 Agent，**不提供 Hook/插件扩�
 
 已验证的 WorkBuddy 版本：`appVersion 5.5.3`（内嵌 CLI 内核 `2.137.1`）。WorkBuddy 属闭源内部实现，其本地数据格式可能随版本变化；采集器对字段缺失做降级处理，不会因此崩溃或中断其余数据采集。
 
+同一会话包含多条 Trace 时，工具调用优先关联本条 Trace 中的父模型调用。工具与模型调用平级时，按本条 Trace 内的时间顺序匹配。若这条 Trace 缺少模型调用，工具会单独显示。
+
 **已知边界**：子 Agent 的**内部执行步骤**（它自己的 LLM/工具调用）由 WorkBuddy 在独立 worker 进程中运行、未落盘到可关联的本地文件。因此子 Agent 派发按普通 TOOL 节点显示，该节点里能看到派发参数与子 Agent 返回的最终报告，但没有可展开的内部时间线。WorkBuddy 内部的 `terminalTitleGenerator`（生成侧边栏标题）等工具类 trace 会被主动跳过，不计入用户会话。
 
 ## 安装（推荐：一键安装）
