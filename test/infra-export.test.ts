@@ -21,7 +21,7 @@ import {
   ALL_GROUPS, METRIC_GROUPS, README_COLUMN, exportFileName, parseGroups,
   selectColumns, toCsv, toMarkdown, parseSample, bucketLabel, type ExportContext, type MetricGroup,
 } from '@/lib/infra/export';
-import { buildExportRows } from '@/lib/infra/history';
+import { buildExportRows, buildHistorySeries } from '@/lib/infra/history';
 import type { Histogram, InfraMetricSample } from '@/lib/infra/types';
 
 function hist(le: number, count: number): Histogram {
@@ -103,6 +103,36 @@ test('CSV：无数据的格子留空，绝不填 0（0 会被读成「延迟降�
   }
   // 但 gauge 类是真实读数 0/有值，不该被当成缺失
   assert.equal(recs[1].running, '4');
+});
+
+test('缺少起始计数时不把累计量算成窗口速率，真实零基线仍能计算', () => {
+  const samples = [
+    snap(0, { 'vllm:prompt_tokens_total': 0 }),
+    snap(2000, { 'vllm:generation_tokens_total': 8000, 'vllm:prompt_tokens_total': 10 }),
+    snap(4000, { 'vllm:generation_tokens_total': 8012, 'vllm:prompt_tokens_total': 20 }),
+  ];
+  const series = buildHistorySeries(samples, undefined, 2000);
+  const rows = buildExportRows(samples, 2000);
+  for (const points of [series, rows]) {
+    assert.equal(points[1].genTokPerS, 0);
+    assert.equal(points[1].promptTokPerS, 5);
+    assert.equal(points[2].genTokPerS, 6);
+  }
+  assert.equal(rows[1].generationTokensTotal, 8000);
+});
+
+test('前缀命中计数任一端缺失时留空，实测零命中仍为 0%', () => {
+  const q = 'vllm:prefix_cache_queries_total';
+  const h = 'vllm:prefix_cache_hits_total';
+  const samples = [
+    snap(0, { [q]: 100 }),
+    snap(2000, { [q]: 110, [h]: 80 }),
+    snap(4000, { [q]: 120, [h]: 80 }),
+    snap(6000, { [q]: 130 }),
+  ];
+  for (const points of [buildHistorySeries(samples, undefined, 2000), buildExportRows(samples, 2000)]) {
+    assert.deepEqual(points.map(p => p.prefixHitPerc), [null, null, 0, null]);
+  }
 });
 
 test('CSV：裸累计计数器可独立复核速率列 + 精确算区间总量', () => {

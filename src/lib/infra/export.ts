@@ -221,7 +221,7 @@ const CAVEATS: Caveat[] = [
   },
   {
     when: (g) => g.has('throughput') || g.has('preempt'),
-    text: (ctx) => `*_tok_per_s / preempt_per_s 是速率，算法为 ${ctx.rateWindowMs / 1000}s 回看窗口内的端点差分（counter 末值减首值 ÷ 实际跨度），不是相邻两帧的瞬时差分。vLLM 的 token 计数器是突发式跳变且推送间隔抖动，用相邻帧差分会把读数放大 1~2 个数量级。`,
+    text: (ctx) => `*_tok_per_s / preempt_per_s 是速率，算法为 ${ctx.rateWindowMs / 1000}s 回看窗口内的端点差分（counter 末值减首值 ÷ 实际跨度），不是相邻两帧的瞬时差分。vLLM 的 token 计数器是突发式跳变且推送间隔抖动，用相邻帧差分会把读数放大 1~2 个数量级。窗口任一端缺少对应计数时，速率按 0 展示，不能据此推断服务空闲。`,
   },
   {
     when: (g) => QUANTILE_GROUPS.some((k) => g.has(k)),
@@ -235,7 +235,7 @@ const CAVEATS: Caveat[] = [
     when: (g) => QUANTILE_GROUPS.some((k) => g.has(k)),
     text: () => '延迟分位由直方图桶内线性插值得到，高位桶很宽（如 160s / 640s / 2560s），因此数值的量级可信、小数位不可信。',
   },
-  { when: (g) => g.has('prefix'), text: () => 'prefix_hit_pct 是窗口口径（窗口内新增命中 ÷ 新增查询），不是累计命中率。' },
+  { when: (g) => g.has('prefix'), text: () => 'prefix_hit_pct 是窗口口径（窗口内新增命中 ÷ 新增查询）。任一端缺少命中或查询计数时留空。' },
   { when: (g) => g.has('kv'), text: () => 'kv_usage_pct 已由 0~1 换算成百分比。' },
   { when: (g) => g.has('counters'), text: () => '*_total 列是 vLLM 启动至今的累计原值，未经加工：可独立复核上面的速率，也可首尾相减精确得到区间总量（用速率列积分会有误差）。' },
   { when: () => true, text: () => '空单元格 = 该点无数据，请按缺失值处理，不要当 0。' },

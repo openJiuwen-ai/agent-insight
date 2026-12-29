@@ -55,16 +55,27 @@ function windowStart(samples: InfraMetricSample[], i: number, left: number, rate
 }
 
 // 窗口内的计数器增量（端点差）。差值 <0 = 窗口真跨越了一次重启（计数器归零）→ 记 0。
-function deltaCounter(samples: InfraMetricSample[], from: number, to: number, key: string): number {
-  if (from < 0 || from >= to) return 0; // 首点无前序
-  const dv = (samples[to].counters[key] ?? 0) - (samples[from].counters[key] ?? 0);
+function deltaCounter(samples: InfraMetricSample[], from: number, to: number, key: string): number | null {
+  if (from < 0 || from >= to) return null;
+  const start = samples[from].counters[key];
+  const end = samples[to].counters[key];
+  // 缺失端点不是计数器零值，不能用首次上报的累计值代替窗口增量。
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const dv = end - start;
   return dv > 0 ? dv : 0;
+}
+
+function prefixHitRate(samples: InfraMetricSample[], from: number, to: number): number | null {
+  const queries = deltaCounter(samples, from, to, 'vllm:prefix_cache_queries_total');
+  const hits = deltaCounter(samples, from, to, 'vllm:prefix_cache_hits_total');
+  if (queries == null || queries <= 0 || hits == null) return null;
+  return Math.min(100, (hits / queries) * 100);
 }
 
 // 端点差分算速率：窗口增量 ÷ 窗口实际跨度。
 function rateOver(samples: InfraMetricSample[], from: number, to: number, key: string): number {
   const dv = deltaCounter(samples, from, to, key);
-  if (dv <= 0) return 0;
+  if (dv == null || dv <= 0) return 0;
   const dt = (samples[to].tsMs - samples[from].tsMs) / 1000;
   return dt > 0 ? dv / dt : 0;
 }
@@ -168,10 +179,7 @@ export function buildHistorySeries(
     // 百分点，而真实的 30s 窗口口径在 0%~92.3% 剧烈波动；07-12 那天累计口径全天恒为 95.704）。
     // 这跟当初「延迟直方图对累计取分位」是同一类 bug——那次修了直方图，漏了 prefix cache。
     // 窗口内无新查询 → 留空（不显示陈旧值），与延迟分位的处理保持一致。
-    const dQueries = deltaCounter(samples, rateFrom, i, 'vllm:prefix_cache_queries_total');
-    const dHits = deltaCounter(samples, rateFrom, i, 'vllm:prefix_cache_hits_total');
-    // 乱序推送可能让 dHits 轻微为负 / 略超 dQueries → 夹到 [0,100]，不让毛刺画出无意义的值
-    const prefixHitPerc = dQueries > 0 ? Math.min(100, Math.max(0, (dHits / dQueries) * 100)) : null;
+    const prefixHitPerc = prefixHitRate(samples, rateFrom, i);
     // 对「本窗口内完成请求」的直方图差分算分位（而非累计），反映当前延迟而非历史全量
     const p95 = (key: string) => histQuantile(deltaHist(s.histograms[key], prev?.histograms[key]), 0.95);
     const itlP95 = p95('vllm:inter_token_latency_seconds');
@@ -258,8 +266,6 @@ export function buildExportRows(
     left = windowStart(samples, i, left, rateWindowMs);
     const rateFrom = left < i ? left : i - 1;
 
-    const dQueries = deltaCounter(samples, rateFrom, i, 'vllm:prefix_cache_queries_total');
-    const dHits = deltaCounter(samples, rateFrom, i, 'vllm:prefix_cache_hits_total');
     const dh = (key: string) => deltaHist(s.histograms[key], prev?.histograms[key]);
 
     out.push({
@@ -269,7 +275,7 @@ export function buildExportRows(
       waitingCapacity: s.waitingByReason.capacity ?? 0,
       waitingDeferred: s.waitingByReason.deferred ?? 0,
       kvPerc: (s.gauges['vllm:kv_cache_usage_perc'] ?? 0) * 100,
-      prefixHitPerc: dQueries > 0 ? Math.min(100, Math.max(0, (dHits / dQueries) * 100)) : null,
+      prefixHitPerc: prefixHitRate(samples, rateFrom, i),
       promptTokPerS: rateOver(samples, rateFrom, i, 'vllm:prompt_tokens_total'),
       genTokPerS: rateOver(samples, rateFrom, i, 'vllm:generation_tokens_total'),
       preemptRate: rateOver(samples, rateFrom, i, 'vllm:num_preemptions_total'),
