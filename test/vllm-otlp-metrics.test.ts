@@ -151,3 +151,27 @@ test('A≡C：同一份指标经 Prom 文本 / OTLP 两路归一应数值一致'
     assert.equal(histQuantile(a.histograms[h], q), histQuantile(c.histograms[h], q), `p${q} 不一致`);
   }
 });
+
+for (const bucketCounts of [undefined, [2]]) {
+  test(`TTFT 没有有限桶边界时保留均值，分位数不可用（${bucketCounts ? '仅 +Inf' : '无桶'}）`, () => {
+    const snap = normalizeOtlpMetrics({
+      resourceMetrics: [{ scopeMetrics: [{ metrics: [{
+        name: 'vllm:time_to_first_token_seconds',
+        histogram: { dataPoints: [{ count: 2, sum: 3, bucketCounts }] },
+      }] }] }],
+    });
+    const result = aggregate(snap);
+    assert.equal(result.ttftAvg, 1.5);
+    assert.equal(result.ttftP95, null);
+  });
+}
+
+test('TTFT 有限零边界内的观测仍返回零分位值', () => {
+  const snap = normalizeOtlpMetrics({
+    resourceMetrics: [{ scopeMetrics: [{ metrics: [{
+      name: 'vllm:time_to_first_token_seconds',
+      histogram: { dataPoints: [{ count: 2, sum: 0, explicitBounds: [0], bucketCounts: [2, 0] }] },
+    }] }] }],
+  });
+  assert.equal(aggregate(snap).ttftP95, 0);
+});

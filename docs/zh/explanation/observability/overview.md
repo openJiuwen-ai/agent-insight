@@ -35,6 +35,8 @@ Agent 概览沿用原 Agent 管理页面，用于查看平台识别到的 Agent�
 
 ### 推理 Infra
 
+当延迟直方图只有总和与次数，或仅包含 +Inf 桶时，诊断仍可计算均值，P95 等分位数则显示为不可用。
+
 推理 Infra 用于登记和观测 vLLM / OpenAI 兼容推理服务的 Prometheus 或 OTLP 指标。平台会把执行记录中的真实 endpoint 与已注册 infra 源关联，在 Trace 详情的 Infra tab 中展示 session 时间窗内的诊断结论、瓶颈类型和指标曲线。
 
 ## 推荐使用顺序

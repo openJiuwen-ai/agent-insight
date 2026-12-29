@@ -186,7 +186,7 @@ export function normalizeByModel(parsed: ParsedProm, opts: NormalizeOptions = {}
 
 /** 累计桶上的 histogram_quantile（桶内线性插值）。 */
 export function histQuantile(hist: Histogram | undefined, q: number): number | null {
-  if (!hist || !hist.count) return null;
+  if (!hist || !hist.count || !hist.buckets.some((b) => Number.isFinite(b.le))) return null;
   const target = q * hist.count;
   let prevLe = 0;
   let prevCount = 0;
