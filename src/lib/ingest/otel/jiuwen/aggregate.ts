@@ -101,6 +101,13 @@ const isLlm = (s: JiuwenSpan) => s.name === 'llm.call';
 const isTool = (s: JiuwenSpan) => s.name.startsWith('tool.');
 const isAgentSpan = (s: JiuwenSpan) => s.name.startsWith('agent.') && s.name.includes('.task_iteration.');
 
+function llmUsage(attrs: JiuwenSpan['attrs']) {
+  const pt = Number(attrs['gen_ai.usage.input_tokens'] ?? attrs['gen_ai.usage.prompt_tokens'] ?? 0);
+  const ct = Number(attrs['gen_ai.usage.output_tokens'] ?? attrs['gen_ai.usage.completion_tokens'] ?? 0);
+  const tt = Number(attrs['gen_ai.usage.total_tokens'] || pt + ct);
+  return { pt, ct, tt };
+}
+
 function agentMember(s: JiuwenSpan): string {
   const m = s.attrs['agentteam.agent.id'];
   if (m) return String(m);
@@ -307,9 +314,7 @@ function transformSingle(spans: JiuwenSpan[], taskId: string, query: string, use
     if (!isLlm(s)) continue;
     const a = s.attrs;
     llm++;
-    const pt = Number(a['gen_ai.usage.prompt_tokens'] || 0);
-    const ct = Number(a['gen_ai.usage.completion_tokens'] || 0);
-    const tt = Number(a['gen_ai.usage.total_tokens'] || pt + ct);
+    const { pt, ct, tt } = llmUsage(a);
     inTok += pt; outTok += ct; totTok += tt;
     model = String(a['gen_ai.request.model'] || model);
     const content = completion(a);
@@ -363,9 +368,7 @@ function transformTeam(spans: JiuwenSpan[], taskId: string, query: string, user?
     const a = s.attrs;
     if (isLlm(s)) {
       llm++;
-      const pt = Number(a['gen_ai.usage.prompt_tokens'] || 0);
-      const ct = Number(a['gen_ai.usage.completion_tokens'] || 0);
-      const tt = Number(a['gen_ai.usage.total_tokens'] || pt + ct);
+      const { pt, ct, tt } = llmUsage(a);
       inTok += pt; outTok += ct; totTok += tt;
       if (!model) model = String(a['gen_ai.request.model'] || '');
       turns.push({ st: s.startNs, member: enclosingMember(s, idx, leader), frag: {
@@ -463,9 +466,7 @@ function transformTask(spans: JiuwenSpan[], taskId: string, query: string, user?
     const a = s.attrs;
     if (isLlm(s)) {
       llm++;
-      const pt = Number(a['gen_ai.usage.prompt_tokens'] || 0);
-      const ct = Number(a['gen_ai.usage.completion_tokens'] || 0);
-      const tt = Number(a['gen_ai.usage.total_tokens'] || pt + ct);
+      const { pt, ct, tt } = llmUsage(a);
       inTok += pt; outTok += ct; totTok += tt;
       model = String(a['gen_ai.request.model'] || model);
       const c = completion(a);
