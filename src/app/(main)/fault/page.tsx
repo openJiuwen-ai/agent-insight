@@ -783,7 +783,7 @@ function FaultDetailView({ execution, locale, user, onBack }: { execution: Execu
                     <SessionStat label={locale === 'zh' ? '耗时' : 'Duration'} value={formatDurationMs(execution.latency)} />
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                    <Link href={`${basePath}/trace?taskId=${taskId}`} className="ai-btn-s" style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Link href={`${basePath}/trace?taskId=${encodeURIComponent(taskId)}`} className="ai-btn-s" style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                         <GitBranch size={12} /> {locale === 'zh' ? '链路' : 'Trace'}
                     </Link>
                 </div>

@@ -208,8 +208,8 @@ function CopyQueryButton({ query, locale }: { query: string; locale: string }) {
 function Header({ execution, onClose, locale }: { execution: TraceDrawerExecutionMeta | null; onClose: () => void; locale: string }) {
     if (!execution) return null;
     const { taskId, query, framework, model, latency, tokens, cost, score, isAnswerCorrect, timestamp } = execution;
-    const metricsLink = `${basePath}/metrics?taskId=${taskId}`;
-    const debugLink = `${basePath}/skill-eval?taskId=${taskId}`;
+    const metricsLink = `${basePath}/metrics?taskId=${encodeURIComponent(taskId)}`;
+    const debugLink = `${basePath}/skill-eval?taskId=${encodeURIComponent(taskId)}`;
 
     return (
         <div

@@ -1855,7 +1855,7 @@ function TraceDetailView({
                     </Button>
                     <Button variant="outline" size="sm" asChild className="h-7 text-xs"><Link href={`/observe/collaborations?traceTaskId=${encodeURIComponent(taskId)}`}>调用关系图</Link></Button>
                     <Button variant="default" size="sm" asChild className="h-7 text-xs">
-                        <Link href={`${basePath}/fault?taskId=${taskId}`}>{t('tracePage.diagnosis')}</Link>
+                        <Link href={`${basePath}/fault?taskId=${encodeURIComponent(taskId)}`}>{t('tracePage.diagnosis')}</Link>
                     </Button>
                     <Button
                         variant="outline"
@@ -2250,7 +2250,7 @@ function Row({
                             {t('tracePage.rowDetail')}
                         </Button>
                         <Button variant="ghost" size="sm" asChild className="h-7 px-2 text-xs">
-                            <Link href={`${basePath}/fault?taskId=${id}`}>
+                            <Link href={`${basePath}/fault?taskId=${encodeURIComponent(id)}`}>
                                 {t('tracePage.rowAnalysis')}
                             </Link>
                         </Button>
