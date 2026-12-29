@@ -991,12 +991,11 @@ class CodexTraceCore {
             "ttft_ms",
             "turn_ttft_ms",
           ])) ?? session.ttftByTurn.get(resolvedTurn.turnId);
-          // Codex 的 sse_event 不带 duration_ms（只有 ttft），若直接用
-          // `timestampMs - duration` 会导致 start == end、LLM 时长恒 0。
-          // 改用相邻 sse_event 时间差：本条 start = 上一条 sse_event 到达
-          // （首条 = turn 开始），end = 本条到达，保证时长非 0 且覆盖整个 turn。
-          const startTimeMs = resolvedTurn.lastSseAt ?? resolvedTurn.startedAt;
-          resolvedTurn.lastSseAt = record.timestampMs;
+          // Codex 不提供 duration_ms，按同一轮内相邻完成事件的时间差估算。
+          // 迟到事件保留原始结束时间，时长记为零，不能回退后续事件的起点。
+          const previousEnd = resolvedTurn.lastSseAt ?? resolvedTurn.startedAt;
+          const startTimeMs = Math.min(previousEnd, record.timestampMs);
+          resolvedTurn.lastSseAt = Math.max(previousEnd, record.timestampMs);
           await this.append(session, resolvedTurn, {
             eventId: stableEventId("codex", session.sessionId, "llm", responseId),
             spanId,

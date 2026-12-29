@@ -799,3 +799,30 @@ test("Codex LLM spans get non-zero durations from adjacent sse_event timestamps"
   // 第二条 start = 第一条 end（相邻 sse_event）
   assert.equal(secondLlm.startTimeMs, firstLlm.endTimeMs)
 })
+
+test("late Codex completions keep their timestamp without rewinding the next LLM span", async () => {
+  const writer = new MemoryWriter()
+  const base = 1_700_000_000_000
+  const core = new CodexTraceCore({ writer, now: () => base })
+  await core.processHook(hook("SessionStart"))
+  await core.processHook(hook("UserPromptSubmit", { prompt: "inspect" }))
+
+  for (const offset of [500, 300, 800]) {
+    const logs = otlpLogs("codex.sse_event", {
+      "conversation.id": "session-a",
+      "turn.id": "turn-a",
+      kind: "response.completed",
+      response_id: "response-" + offset,
+      input_token_count: 10,
+      output_token_count: 5,
+    })
+    logs.resourceLogs[0].scopeLogs[0].logRecords[0].timeUnixNano = String(base + offset) + "000000"
+    await core.processOtel(logs)
+  }
+
+  const spans = writer.events.filter((event) => event.kind === "llm")
+  assert.deepEqual(
+    spans.map((span) => [span.startTimeMs - base, span.endTimeMs - base]),
+    [[0, 500], [300, 300], [500, 800]],
+  )
+})
