@@ -99,8 +99,9 @@ export function normalizeLlamaIndexOtlpTraces(
         const inputTokens = number(attributes['gen_ai.usage.input_tokens']);
         const outputTokens = number(attributes['gen_ai.usage.output_tokens']);
         const totalTokens = number(attributes['gen_ai.usage.total_tokens']) || inputTokens + outputTokens;
-        const statusCode = number(span?.status?.code);
-        attributes['agent.insight.status'] = statusCode === 2 ? 'error' : 'success';
+        const statusCode = span?.status?.code;
+        const failed = statusCode === 'STATUS_CODE_ERROR' || number(statusCode) === 2;
+        attributes['agent.insight.status'] = failed ? 'error' : 'success';
         if (span?.status?.message) attributes['agent.insight.status_message'] = span.status.message;
         events.push({
           receivedAt,

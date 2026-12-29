@@ -23,6 +23,7 @@ import test from "node:test"
 import otlpRoot from "@opentelemetry/otlp-transformer/build/src/generated/root"
 import { POST as postOtlpTraces } from "@/app/api/ingest/otel/v1/traces/route"
 import { POST as postLangfusePublicTraces } from "@/app/api/public/otel/v1/traces/route"
+import { aggregateLlamaIndexTraceEvents } from "@/lib/ingest/otel/adapters/llamaindex"
 import { normalizeOtlpTraces } from "@/lib/ingest/otel/normalize"
 import { decodeOtlpProtobufBody, decodeOtlpRequestWithRaw } from "@/lib/ingest/otel/decode"
 import { listOtelTraceSpoolFiles } from "@/lib/ingest/otel/spool"
@@ -139,6 +140,29 @@ test("OTLP protobuf decoder converts trace request into JSON-compatible trace ob
   assert.equal(events[0].latencyMs, 1500)
   assert.equal(events[1].kind, "tool")
   assert.equal(events[1].parentSpanId, "1021324354657687")
+})
+
+test("LlamaIndex counts failed tool spans in OTLP protobuf and numeric JSON alike", () => {
+  const request = buildTraceRequest("llamaindex")
+  const [chat, tool] = request.resourceSpans[0].scopeSpans[0].spans
+  chat.attributes.push(attr("agent.insight.span.kind", "llm"))
+  tool.attributes.push(attr("agent.insight.span.kind", "tool"))
+  Object.assign(chat, { status: { code: 1 } })
+  Object.assign(tool, { status: { code: 2, message: "lookup failed" } })
+
+  const decoded = decodeOtlpProtobufBody(encodeTraceRequest(request), "traces")
+  const numeric = structuredClone(decoded)
+  const spans = numeric.resourceSpans[0].scopeSpans[0].spans
+  spans[0].status.code = 1
+  spans[1].status.code = 2
+
+  for (const body of [numeric, decoded]) {
+    const events = normalizeOtlpTraces(body)
+    assert.deepEqual(events.map(event => event.attributes["agent.insight.status"]), ["success", "error"])
+    const record = aggregateLlamaIndexTraceEvents(events[0].sessionId, events)
+    assert.equal(record?.tool_call_error_count, 1)
+    assert.equal(record?.failures?.[0]?.description, "lookup failed")
+  }
 })
 
 test("decodeOtlpRequestWithRaw accepts OTLP HTTP protobuf trace requests", async () => {
