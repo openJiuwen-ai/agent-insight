@@ -21,33 +21,47 @@ import ts from 'typescript';
 
 const source = fs.readFileSync(new URL('../src/app/(main)/trace/page.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('trace.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-let callback: ts.Node | undefined;
+let lookup: ts.CallExpression | undefined;
 function visit(node: ts.Node) {
     if (ts.isCallExpression(node) && node.expression.getText(ast) === 'useEffect'
-        && node.arguments[0]?.getText(ast).includes('++executionLookupRequestRef.current')) callback = node.arguments[0];
+        && node.arguments[0]?.getText(ast).includes('++executionLookupRequestRef.current')) lookup = node;
     ts.forEachChild(node, visit);
 }
 visit(ast);
-assert.ok(callback);
-const js = ts.transpileModule(`const run = ${callback.getText(ast)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+assert.ok(lookup);
+const block = lookup.parent.parent;
+assert.ok(ts.isBlock(block));
+const selectors = block.statements.filter(node => ts.isVariableStatement(node)
+    && node.declarationList.declarations.some(d => ['matchesTask', 'listedExecution'].includes(d.name.getText(ast))));
+const js = ts.transpileModule(`${selectors.map(node => node.getText(ast)).join('\n')}
+    const run = ${lookup.arguments[0].getText(ast)};
+    const deps = ${lookup.arguments[1].getText(ast)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function harness() {
     const root = { task_id: 'root', upload_id: 'root-execution' }, child = { task_id: 'child' }, other = { task_id: 'other' };
     const requestRef = { current: 0 };
     let selected: unknown = root;
     let error: string | null = null;
     let cleanup: (() => void) | undefined;
+    let previous: unknown[] | undefined;
+    let executionLookupRetry = 0;
     const pending: Array<{ resolve: (value: unknown) => void; signal: AbortSignal; url: string }> = [];
-    const scope = { data: [root], executionLookupRequestRef: requestRef,
+    const scope = { user: 'test', apiKey: null, data: [root], executionLookupRequestRef: requestRef,
         setSelectedExecution: (value: unknown) => { selected = value; },
         setExecutionLookupError: (value: string | null) => { error = value; }, locale: 'zh', AbortController,
         apiFetch: (url: string, options: { signal: AbortSignal }) => new Promise(resolve => pending.push({ resolve, url, signal: options.signal })),
     };
     return { root, child, other, selected: () => selected, error: () => error, requests: () => pending.length,
         url: (index: number) => pending[index].url,
-        navigate: (taskIdParam: string | null, executionIdParam: string | null = null) => {
+        navigate: (taskIdParam: string | null, executionIdParam: string | null = null, rows?: unknown[]) => {
+            if (!rows && error) executionLookupRetry++;
+            const args = { ...scope, data: rows ?? scope.data, taskIdParam, executionIdParam,
+                selectedExecution: selected, executionLookupRetry };
+            const { run, deps } = new Function(...Object.keys(args), `${js}; return { run, deps };`)(...Object.values(args));
+            // Compare the actual effect dependencies before cleaning up the previous lookup.
+            if (previous && previous.every((value, i) => Object.is(value, deps[i]))) return;
+            previous = deps;
             cleanup?.();
-            const args = { ...scope, taskIdParam, executionIdParam, selectedExecution: selected };
-            cleanup = new Function(...Object.keys(args), `${js}; return run();`)(...Object.values(args));
+            cleanup = run();
         },
         aborted: (index: number) => pending[index].signal.aborted,
         resolve: async (index: number, records: unknown = [child], status = 200) => {
@@ -56,6 +70,27 @@ function harness() {
         },
     };
 }
+test('unrelated list polling does not restart an outstanding off-page trace lookup', async () => {
+    const h = harness();
+    h.navigate('child');
+    h.navigate('child', null, [{ ...h.root }]);
+    h.navigate('child', null, []);
+    assert.equal(h.aborted(0), false);
+    assert.equal(h.requests(), 1);
+    await h.resolve(0);
+    assert.equal(h.selected(), h.child);
+});
+
+test('a newly listed exact execution supersedes its pending lookup', async () => {
+    const h = harness();
+    h.navigate('root', 'new');
+    const row = { task_id: 'root', upload_id: 'new' };
+    h.navigate('root', 'new', [h.root, row]);
+    assert.equal(h.aborted(0), true);
+    await h.resolve(0, [{ ...row }]);
+    assert.equal(h.selected(), row);
+});
+
 test('thirty parent/child round trips load the target and never leave old content selected while loading', async () => {
     const h = harness();
     for (let i = 0; i < 30; i++) {
@@ -83,6 +118,9 @@ test('switching workers and returning to the list discard outstanding responses'
 test('failed target lookup shows an error and can retry instead of retaining the parent trace', async () => {
     const h = harness(); h.navigate('child'); await h.resolve(0, {}, 500);
     assert.equal(h.selected(), null); assert.match(h.error()!, /加载失败/);
+    h.navigate('child', null, []);
+    assert.equal(h.requests(), 1);
+    assert.match(h.error()!, /加载失败/);
     h.navigate('child'); assert.equal(h.error(), null); await h.resolve(1); assert.equal(h.selected(), h.child);
 });
 test('missing or mismatched target is not displayed as the requested trace', async () => {
