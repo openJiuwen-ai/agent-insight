@@ -347,3 +347,23 @@ test('switching away from an exact execution clears its identity in the same his
     assert.equal(updates[0].options.history, 'push');
     assert.equal(updates[0].queryString, '?taskId=trace-456');
 });
+
+test('Trace list and detail diagnosis links preserve the full task ID', () => {
+    const taskId = 'run+1&step=2#片段%2F';
+    const links: ts.Node[] = [];
+    function visit(node: ts.Node) {
+        if (ts.isTemplateExpression(node) && node.templateSpans[0].literal.text === '/fault?taskId=') {
+            links.push(node);
+        }
+        ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    assert.equal(links.length, 2);
+    for (const link of links) {
+        const href = expression(link, { basePath: '/app', taskId, id: taskId });
+        const url = new URL(href, 'https://example.org');
+        assert.equal(url.pathname, '/app/fault');
+        assert.deepEqual([...url.searchParams], [['taskId', taskId]]);
+        assert.equal(url.hash, '');
+    }
+});

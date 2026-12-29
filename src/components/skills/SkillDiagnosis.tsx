@@ -133,7 +133,7 @@ export function SkillDiagnosis({ taskId }: Props) {
                     </div>
                 </div>
                 <Link
-                    href={`${basePath}/metrics?taskId=${taskId}`}
+                    href={`${basePath}/metrics?taskId=${encodeURIComponent(taskId)}`}
                     className="ai-btn-s"
                     style={{ textDecoration: 'none', fontSize: 11, flexShrink: 0 }}
                 >

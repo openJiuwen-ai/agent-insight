@@ -133,7 +133,7 @@ export function SingleExecutionMetrics({ taskId }: Props) {
                     </div>
                 </div>
                 <Link
-                    href={`${basePath}/skill-eval?taskId=${taskId}`}
+                    href={`${basePath}/skill-eval?taskId=${encodeURIComponent(taskId)}`}
                     className="ai-btn-s"
                     style={{ textDecoration: 'none', fontSize: 11, flexShrink: 0 }}
                 >
