@@ -773,6 +773,11 @@ function TracePageContent() {
     ]), [listFilterKey, page, reliabilityAnomalyFilter, user]);
     const previousListFilterKeyRef = useRef(listFilterKey);
     const previousListRequestKeyRef = useRef<string | null>(null);
+    // Unrelated list polls must not abort a slow lookup for an off-page trace.
+    const matchesTask = (item: Execution) => executionIdParam
+        ? item.upload_id === executionIdParam
+        : item.task_id === taskIdParam || item.upload_id === taskIdParam;
+    const listedExecution = taskIdParam || executionIdParam ? data.find(matchesTask) : undefined;
     useEffect(() => {
         const requestId = ++executionLookupRequestRef.current;
         setExecutionLookupError(null);
@@ -780,10 +785,8 @@ function TracePageContent() {
             setSelectedExecution(null);
             return;
         }
-        const matchesTask = (item: Execution) => executionIdParam ? item.upload_id === executionIdParam : item.task_id === taskIdParam || item.upload_id === taskIdParam;
-        const exec = data.find(matchesTask);
-        if (exec) {
-            if (selectedExecution !== exec) setSelectedExecution(exec);
+        if (listedExecution) {
+            if (selectedExecution !== listedExecution) setSelectedExecution(listedExecution);
             return;
         }
         if (selectedExecution && matchesTask(selectedExecution)) return;
@@ -807,7 +810,7 @@ function TracePageContent() {
             });
         return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [taskIdParam, executionIdParam, data, executionLookupRetry]);
+    }, [taskIdParam, executionIdParam, listedExecution, executionLookupRetry, user, apiKey]);
 
     useEffect(() => {
         if (!filtersReady) return;
