@@ -920,3 +920,18 @@ test('repairs the legacy Codex parent ID without replacing real tool and child l
   assert.equal(llm.parentSpanId, childId);
   assert.equal(standard.parentSpanId, legacyRoot);
 });
+
+test('Qwen Code tool failure signals survive OTLP normalization without marking successful calls', () => {
+  const cases = [
+    { success: false }, { success: 'false' }, { 'tool.failure_kind': 'timeout' },
+    { 'exception.message': 'interrupted' }, { 'error.message': 'failure' }, { error: 'unavailable' },
+    { 'tool.status': 'failed' }, { 'tool.status': 'error' }, { success: true }, { 'error.message': ' ' },
+  ];
+  const rows = parseOtlp({ resourceSpans: [{ scopeSpans: [{ spans: cases.map((fields, i) => ({
+    ...span, spanId: (i + 4).toString(16).repeat(16),
+    attributes: Object.entries({ 'agent.insight.framework': 'qwencode', 'agent.insight.trace_type': 'tool', ...fields })
+      .map(([key, value]) => ({ key, value: typeof value === 'boolean' ? { boolValue: value } : { stringValue: value } })),
+  })) }] }] });
+  assert.deepEqual(rows.map(row => row.attributes['otel.status_code'] === 'ERROR'),
+    [true, true, true, true, true, true, true, true, false, false]);
+});

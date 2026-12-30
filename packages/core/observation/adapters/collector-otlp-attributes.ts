@@ -106,6 +106,13 @@ export function normalizeCollectorSpanFields(name: string, framework: string, re
   if (framework === 'llamaindex') normalizeLlamaIndexOtlpSpan(name, values, reported['gen_ai.operation.name']);
   const session = values['session.id'] ?? resource['session.id'];
   if (values['gen_ai.conversation.id'] == null && typeof session === 'string') values['gen_ai.conversation.id'] = session;
+  if (framework === 'qwencode' && values['gen_ai.operation.name'] === 'execute_tool') {
+    const hasMessage = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
+    if (values.success === false || String(values.success).toLowerCase() === 'false' ||
+        ['tool.failure_kind', 'exception.message', 'error.message', 'error'].some(key => hasMessage(values[key]))) {
+      values['otel.status_code'] = 'ERROR';
+    }
+  }
   const toolStatus = values['tool.status'] ?? values['tool.outcome'] ?? values['openclaw.outcome'];
   if (values['gen_ai.operation.name'] === 'execute_tool' &&
       (toolStatus === 'failed' || toolStatus === 'error' || toolStatus === 'blocked')) values['otel.status_code'] = 'ERROR';
