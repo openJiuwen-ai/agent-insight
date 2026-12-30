@@ -9,7 +9,7 @@ import { useI18n } from '@/i18n/provider';
 import { errorMessage } from '@/lib/errors/api-request';
 import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import { traceColumns, type TraceClause } from '@/lib/api/trace-clauses';
-import { hasTracePageFilters, tracePageFilterParams, traceProductSourceLabel, type TraceFilterOptions, type TracePageFilters } from '@/lib/api/trace-operations';
+import { hasTracePageFilters, localTraceDate, traceTimeInputParams, traceProductSourceLabel, type TraceFilterOptions, type TracePageFilters } from '@/lib/api/trace-operations';
 import type { TraceTag } from '@/lib/api/version-management';
 import { clusterTraceTagsByPrefix } from '@/lib/observation/trace-tag-clustering';
 import { cn } from '@/lib/utils';
@@ -80,13 +80,6 @@ function Dropdown({ label, selected, active, showDefault, children, panelClassNa
   </details>;
 }
 
-function localDate(value?: string) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (!Number.isFinite(date.valueOf())) return '';
-  return new Date(date.valueOf() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
-}
-
 function TraceTimePicker({ filters, onChange }: { filters: TracePageFilters; onChange: (changes: TracePageFilters) => void }) {
   const { t } = useI18n();
   const options: Choice[] = [
@@ -98,10 +91,10 @@ function TraceTimePicker({ filters, onChange }: { filters: TracePageFilters; onC
   const [error, setError] = useState<unknown>();
   const custom = !!(filters.timeFrom || filters.timeTo);
   const any = t('nav.filterDefaultOption');
-  const selected = custom ? [filters.timeFrom, filters.timeTo].map(value => localDate(value).replace('T', ' ') || any).join(' ～ ')
+  const selected = custom ? [filters.timeFrom, filters.timeTo].map(value => localTraceDate(value).replace('T', ' ') || any).join(' ～ ')
     : options.find(([id]) => id === (filters.time ?? ''))?.[1] ?? options[0][1];
   function editRange() {
-    setRange({ from: localDate(filters.timeFrom), to: localDate(filters.timeTo) });
+    setRange({ from: localTraceDate(filters.timeFrom), to: localTraceDate(filters.timeTo) });
     setError(undefined);
     setEditing(true);
   }
@@ -127,7 +120,7 @@ function TraceTimePicker({ filters, onChange }: { filters: TracePageFilters; onC
         const to = String(form.get('to') ?? '');
         try {
           if (!from && !to) { setError('WEB_TRACE_TIME_REQUIRED'); return; }
-          const params = tracePageFilterParams({ time: 'custom', timeFrom: from, timeTo: to });
+          const params = traceTimeInputParams(from, to, filters);
           onChange({ time: 'custom', timeFrom: params.get('timeFrom') ?? undefined, timeTo: params.get('timeTo') ?? undefined });
           setEditing(false);
           close();

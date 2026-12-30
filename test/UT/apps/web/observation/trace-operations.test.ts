@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createTraceOperations, readTracePageFilters, resolveTracePageFilters, traceFilterParams, traceListSelectionId, tracePageFilterParams, traceProductSourceLabel } from '../../../../../apps/web/src/lib/api/trace-operations';
+import { localTraceDate, traceTimeInputParams, createTraceOperations, readTracePageFilters, resolveTracePageFilters, traceFilterParams, traceListSelectionId, tracePageFilterParams, traceProductSourceLabel } from '../../../../../apps/web/src/lib/api/trace-operations';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
 import { tracePageItems } from '../../../../../apps/web/src/lib/observation/trace-page-items';
 
@@ -211,6 +211,26 @@ test('keeps the selected end instant in the URL and includes it using the REST e
   assert.equal(query.get('timeTo'), '2026-12-01T12:06:12.001Z');
   assert.throws(() => tracePageFilterParams({ ...filters, timeTo: '2026-12-01T12:06:11Z' }), /WEB_TRACE_TIME_RANGE/);
   assert.throws(() => traceFilterParams(filters), /WEB_TRACE_TIME_RANGE/);
+});
+
+test('reapplying local trace fields preserves each unchanged instant and the inclusive end', () => {
+  const saved = { time: 'custom', timeFrom: '2026-01-15T02:00:00.125Z', timeTo: '2026-01-15T02:00:00.875Z' };
+  const from = localTraceDate(saved.timeFrom);
+  const to = localTraceDate(saved.timeTo);
+  const restored = readTracePageFilters(traceTimeInputParams(from.slice(0, 16), to, saved));
+  assert.deepEqual(restored, saved);
+  assert.equal(resolveTracePageFilters(restored, 0).timeTo, '2026-01-15T02:00:00.876Z');
+  const edited = traceTimeInputParams(from, localTraceDate('2026-01-15T02:00:02Z'), saved);
+  assert.equal(edited.get('timeFrom'), saved.timeFrom);
+  assert.equal(edited.get('timeTo'), '2026-01-15T02:00:02.000Z');
+  assert.equal(traceTimeInputParams('', to, saved).has('timeFrom'), false);
+  assert.throws(() => traceTimeInputParams('bad', to, saved), /WEB_TRACE_TIME_RANGE/);
+});
+
+test('reapplying a trace range preserves distinct instants during a repeated local hour', () => {
+  const saved = { time: 'custom', timeFrom: '2026-11-01T05:30:12Z', timeTo: '2026-11-01T06:30:12Z' };
+  const params = traceTimeInputParams(localTraceDate(saved.timeFrom), localTraceDate(saved.timeTo), saved);
+  assert.equal(params.toString(), tracePageFilterParams(saved).toString());
 });
 
 test('preserves comma-containing exact option values when a filter is restored from the URL', () => {

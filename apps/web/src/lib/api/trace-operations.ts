@@ -151,6 +151,24 @@ export function tracePageFilterParams({ time, ...filters }: TracePageFilters) {
   return params;
 }
 
+export function localTraceDate(value?: string) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.valueOf())) return '';
+  return new Date(date.valueOf() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
+}
+
+export function traceTimeInputParams(from: string, to: string, original: TracePageFilters) {
+  function bound(input: string, saved?: string) {
+    // datetime-local can omit zero seconds and cannot distinguish a repeated local hour.
+    const seconds = input.length === 16 ? input + ':00' : input;
+    return input && saved && seconds === localTraceDate(saved) ? saved : input;
+  }
+  return tracePageFilterParams({
+    time: 'custom', timeFrom: bound(from, original.timeFrom), timeTo: bound(to, original.timeTo),
+  });
+}
+
 export function createTraceOperations(transport: typeof fetch = fetch) {
   const observation = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/observation`;
   const tagPath = (projectId: string, executionId: string) =>
