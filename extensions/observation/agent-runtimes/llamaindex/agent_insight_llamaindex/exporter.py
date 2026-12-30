@@ -28,6 +28,11 @@ def readable_span_to_record(span: ReadableSpan) -> SpanRecord:
     if context is None:
         raise ValueError("OpenTelemetry span has no context")
     attributes = dict(span.attributes or {})
+    kind = str(attributes.get("agent.insight.span.kind") or "span")
+    # A tool can return ToolOutput(is_error=True) without raising an exception.
+    is_error = span.status.status_code is StatusCode.ERROR or (
+        kind == "tool" and attributes.get("tool.status") == "error"
+    )
     parent = span.parent
     start_time_ns = span.start_time or 0
     return SpanRecord(
@@ -36,10 +41,10 @@ def readable_span_to_record(span: ReadableSpan) -> SpanRecord:
         parent_span_id=f"{parent.span_id:016x}" if parent and parent.is_valid else None,
         session_id=str(attributes.get("session.id") or f"{context.trace_id:032x}"),
         name=span.name,
-        kind=str(attributes.get("agent.insight.span.kind") or "span"),
+        kind=kind,
         start_time_ns=start_time_ns,
         end_time_ns=span.end_time or start_time_ns,
-        status="error" if span.status.status_code is StatusCode.ERROR else "success",
+        status="error" if is_error else "success",
         status_message=span.status.description,
         attributes=attributes,
     )
