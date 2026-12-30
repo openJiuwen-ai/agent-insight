@@ -157,8 +157,12 @@ def extract_message_text(payload: dict[str, Any]) -> str:
     return ""
 
 
+def _tool_outcome(payload: dict[str, Any]) -> Any:
+    return payload.get("outcome") or payload.get("result") or payload.get("tool_result")
+
+
 def extract_tool_output(payload: dict[str, Any]) -> Any:
-    outcome = payload.get("outcome") or payload.get("result") or payload.get("tool_result")
+    outcome = _tool_outcome(payload)
     if outcome is None:
         return None
     if isinstance(outcome, dict):
@@ -170,7 +174,7 @@ def extract_tool_output(payload: dict[str, Any]) -> Any:
 
 
 def extract_tool_error(payload: dict[str, Any]) -> bool:
-    outcome = payload.get("outcome") or payload.get("result")
+    outcome = _tool_outcome(payload)
     if isinstance(outcome, dict):
         status = str(outcome.get("status") or outcome.get("error") or "").lower()
         if status in {"error", "failed", "failure"}:
