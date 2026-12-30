@@ -19,6 +19,40 @@ const context = { projectId: 'default', workspaceId: 'default', principalId: 'fi
 const tracePath = '/v1/projects/default/observation/otlp/v1/traces';
 const token = 'synthetic-codex-capture-key-20261202';
 
+test('nested Codex fork sessions preserve the root execution and immediate parent', async () => {
+  const { CodexTraceCore } = require(join(root, 'extensions/observation/agent-runtimes/codex/collector/codex-trace-core.cjs'));
+  const events: Record<string, unknown>[] = [];
+  const writer = { async append(event: Record<string, unknown>) { events.push(event); } };
+  const core = new CodexTraceCore({ writer });
+  const hook = (hook_event_name: string, fields: Record<string, unknown> = {}) =>
+    core.processHook({ session_id: 'main', turn_id: 'root-turn', hook_event_name, ...fields });
+  await hook('SessionStart');
+  await hook('UserPromptSubmit', { prompt: 'delegate' });
+  const worker = { agent_id: 'worker-session', agent_type: 'worker' };
+  const child = { session_id: 'worker-session', turn_id: 'worker-turn' };
+  const reviewer = { ...child, agent_id: 'review-session', agent_type: 'reviewer' };
+  await hook('SubagentStart', worker);
+  await hook('UserPromptSubmit', { ...child, prompt: 'review changes' });
+  await hook('SubagentStart', reviewer);
+  const attributes = Object.entries({
+    'event.name': 'codex.sse_event', 'conversation.id': 'review-session', 'turn.id': 'review-turn',
+    'event.kind': 'response.completed', response_id: 'review-response', input_tokens: '10', output_tokens: '5',
+  }).map(([key, stringValue]) => ({ key, value: { stringValue } }));
+  await core.processOtel({ resourceLogs: [{ scopeLogs: [{ logRecords: [{ attributes }] }] }] });
+  await hook('SubagentStop', reviewer);
+  await hook('SubagentStop', worker);
+  const parent = events.find(event => event.kind === 'agent');
+  const outer = events.find(event => event.name === 'agent.worker');
+  const inner = events.find(event => event.name === 'agent.reviewer');
+  const llm = events.find(event => event.kind === 'llm');
+  assert.ok(parent && outer && inner && llm);
+  assert.equal(outer.parentSpanId, parent.spanId);
+  assert.equal(inner.parentSpanId, outer.spanId);
+  assert.equal(llm.parentSpanId, inner.spanId);
+  assert.deepEqual([...new Set(events.map(event => event.sessionId))], [parent.sessionId]);
+  assert.deepEqual([...new Set(events.map(event => event.traceId))], [parent.traceId]);
+});
+
 test('published Codex installers preserve the profile and collect using the authenticated loopback relay', async t => {
   const scratch = mkdtempSync(join(tmpdir(), 'agent-insight-codex-install-'));
   t.after(() => rmSync(scratch, { recursive:true, force:true }));
