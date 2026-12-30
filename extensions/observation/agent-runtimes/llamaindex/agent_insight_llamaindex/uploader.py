@@ -216,7 +216,8 @@ class CollectorRuntime:
             marker = _FlushMarker()
             try:
                 self.queue.put(marker, timeout=max(0.01, min(timeout, 1.0)))
-                marker.done.wait(max(0.0, deadline - time.monotonic()))
+                if not marker.done.wait(max(0.0, deadline - time.monotonic())):
+                    return False
             except queue.Full:
                 return False
         self._upload_wakeup.set()
