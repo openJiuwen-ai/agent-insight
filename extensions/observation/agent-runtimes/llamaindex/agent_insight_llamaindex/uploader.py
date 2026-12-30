@@ -172,10 +172,11 @@ class CollectorRuntime:
                 if self._stop.is_set() and self._writer_done.is_set():
                     return
                 if claimed is None:
+                    # Claiming renames the file out of the pending set before returning.
+                    self._upload_idle.clear()
                     claimed = self.spool.claim_next()
-                    if claimed is not None:
-                        self._upload_idle.clear()
                 if claimed is None:
+                    self._upload_idle.set()
                     self._upload_wakeup.wait(self.config.upload_interval_seconds)
                     self._upload_wakeup.clear()
                     continue
@@ -183,7 +184,6 @@ class CollectorRuntime:
                 if success:
                     self.spool.acknowledge(claimed)
                     claimed = None
-                    self._upload_idle.set()
                     self.uploaded_batches += 1
                     self.last_error = None
                     attempt = 0
@@ -192,7 +192,6 @@ class CollectorRuntime:
                 if permanent:
                     self.spool.reject(claimed)
                     claimed = None
-                    self._upload_idle.set()
                     attempt = 0
                     continue
                 attempt += 1
@@ -220,15 +219,11 @@ class CollectorRuntime:
             except queue.Full:
                 return False
         self._upload_wakeup.set()
-        while (
-            self.spool.has_pending() or not self._upload_idle.is_set()
-        ) and time.monotonic() < deadline:
+        while self.spool.has_pending() or not self._upload_idle.is_set():
+            if time.monotonic() >= deadline:
+                return False
             time.sleep(0.02)
-        return (
-            not self.spool.has_pending()
-            and self._upload_idle.is_set()
-            and self.queue.unfinished_tasks == 0
-        )
+        return self.queue.unfinished_tasks == 0
 
     def close(self, timeout: float = 10.0) -> None:
         self._accepting.clear()
