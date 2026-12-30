@@ -1,5 +1,50 @@
 # How-to guides
 
-See [How-to guides](./navigation.md). The [coverage index](../navigation.md) identifies translated bodies and remaining Chinese-only guides.
+[Documentation](../../README.md) · [简体中文](../../zh/how-to/README.md)
 
-Trace filtering supports **Time → Custom time range** with optional start/end bounds to the second, interpreted in the displayed browser time zone. Select **Apply** to update the list and statistics together. At least one bound is required; invalid or reversed bounds cannot be applied. **Cancel** discards edits. Presets clear custom bounds. Links and same-tab filter memory preserve the range; reset clears it. See the [Trace guide (Chinese)](../../zh/how-to/observability/view-traces.md#2-筛选区).
+Start with [your first trace](../tutorial/README.md). For external transactional databases, see [database setup in Chinese](../../zh/how-to/platform/install-databases.md).
+
+## Setup
+
+- [Deployment](platform/deploy.md)
+- [Accounts, models and search](platform/settings.md)
+- [Client installation and Pod recovery](platform/client-install.md)
+
+## Observation
+
+- [Framework checklist](observability/collectors.md)
+- [Traces, Agents and versions](observability/view-traces.md)
+- [Model forwarding and request IDs](observability/inference-gateway.md)
+
+## Evaluation
+
+- [Datasets and evaluators](evaluation/datasets-evaluators.md)
+- [Scoring and task dispatch](evaluation/experiments.md)
+- [Skill experiments](evaluation/skill-experiments.md)
+
+## Diagnosis, optimization and reliability
+
+- [Trace and case diagnosis](diagnosis/diagnosis.md)
+- [Skill generation, evaluation and optimization](optimization/skills.md)
+- [Device RAS and fault trials](reliability/device.md)
+- [Harbor benchmarks](platform/harbor-benchmark.md)
+
+## Examples and operations
+
+- [Coding Agent demo](platform/coding-demo.md)
+- [Troubleshooting](platform/faq.md)
+- [Backup and restore](platform/backup-and-restore.md)
+- [Upgrade and rollback](platform/upgrade-and-rollback.md)
+- [Module boundaries and acceptance](platform/refactor-module-boundaries.md)
+
+## Development and reliability
+
+- [Collector development and packaging](observability/develop-collector.md)
+- [OTLP fields and multi-turn Traces](../reference/otlp-attributes.md)
+- [MCTS and cross-session collaboration](observability/collaboration.md)
+- [Built-in evaluator development](evaluation/develop-evaluator.md)
+- [Custom Benchmarks and task verification](evaluation/develop-benchmark.md)
+- [Diagnosis analyzers and evidence checks](diagnosis/develop-analyzer.md)
+- [Web pages, styling and localization](platform/extend-web.md)
+- [RAS configuration and detectors](reliability/ras-detectors.md)
+- [Fault scenarios, recovery and scoring](reliability/fault-trials.md)
