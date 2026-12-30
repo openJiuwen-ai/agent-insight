@@ -256,3 +256,30 @@ test('Codex keeps existing exporter details private and refuses incompatible nes
     assert.ok(!result.reason.includes('private-foreign-token'));
   }
 });
+
+test('Codex shell hooks report nonzero exit codes to OTLP without overriding other tools', async () => {
+  const source = join(root, 'extensions/observation/agent-runtimes/codex');
+  const { CodexTraceCore } = require(join(source, 'collector/codex-trace-core.cjs'));
+  const { canonicalEventsToOtlp } = require(join(source, 'shared/trace-transport.cjs'));
+  const events: Record<string, unknown>[] = [];
+  const writer = { async append(event: Record<string, unknown>) { events.push(event); } };
+  const core = new CodexTraceCore({ writer });
+  const hook = { session_id: 'shell-session', turn_id: 'turn-1' };
+  await core.processHook({ ...hook, hook_event_name: 'UserPromptSubmit', prompt: 'inspect' });
+  const results = [
+    { tool_name: 'Bash', tool_response: { exit_code: 2 } },
+    { tool_name: 'exec_command', exit_code: 127 },
+    { tool_name: 'Bash', tool_response: { exit_code: 0 } },
+    { tool_name: 'Bash', tool_response: { output: 'pending' } },
+    { tool_name: 'Bash', exit_code: 0, is_error: true },
+    { tool_name: 'read_file', tool_response: { exit_code: 2 } },
+    { tool_name: 'Bash', metadata: { serverName: 'fixture', toolName: 'Bash' }, exit_code: 2 },
+  ];
+  for (const [index, result] of results.entries()) {
+    await core.processHook({ ...hook, ...result, hook_event_name: 'PostToolUse', tool_use_id: 'call-' + index });
+  }
+  const tools = events.filter(event => event.kind === 'tool' || event.kind === 'mcp');
+  const batch = canonicalEventsToOtlp(tools, { framework: 'codex' });
+  const spans = batch.resourceSpans[0].scopeSpans[0].spans;
+  assert.deepEqual(spans.map((span: { status: { code: number } }) => span.status.code), [2, 2, 1, 1, 2, 1, 1]);
+});

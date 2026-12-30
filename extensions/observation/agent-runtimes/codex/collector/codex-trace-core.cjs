@@ -734,7 +734,9 @@ class CodexTraceCore {
   async emitTool(session, turn, tool, timestampMs) {
     if (turn) turn.lastToolCompletedAt = Math.max(turn.lastToolCompletedAt ?? 0, timestampMs);
     const mcp = parseMcpIdentity(tool.name, tool.metadata);
-    const status = tool.isError || tool.success === false ? "error" : "ok";
+    const toolType = mcp ? "mcp" : classifyTool(tool.name);
+    const shellFailed = toolType === "shell" && tool.exitCode !== undefined && tool.exitCode !== 0;
+    const status = tool.isError || tool.success === false || shellFailed ? "error" : "ok";
     this.callScopes.set(tool.callId, this.scopeFor(session, turn));
     return this.append(session, turn, {
       eventId: stableEventId("codex", session.sessionId, "tool", tool.callId),
@@ -748,7 +750,7 @@ class CodexTraceCore {
       error: tool.error,
       tool: {
         name: tool.name || "unknown",
-        type: mcp ? "mcp" : classifyTool(tool.name),
+        type: toolType,
         arguments: tool.input,
         result: tool.output,
       },
