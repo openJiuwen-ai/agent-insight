@@ -131,7 +131,14 @@ class CollectorRuntime:
         self._upload_wakeup.set()
 
     def _write_batch(self, batch: list[SpanRecord]) -> None:
-        if self.spool.write(encode_batch(batch, self.config)) is None:
+        payload = encode_batch(batch, self.config)
+        try:
+            path = self.spool.write(payload)
+        except OSError as error:
+            self.dropped += len(batch)
+            self.last_error = type(error).__name__
+            return
+        if path is None:
             self.dropped += len(batch)
             self.last_error = "spool capacity exceeded"
             return

@@ -18,6 +18,7 @@ import json
 import os
 import secrets
 import time
+from contextlib import suppress
 from itertools import chain
 from pathlib import Path
 from threading import Lock
@@ -103,12 +104,18 @@ class Spool:
             stem = f"{time.time_ns()}-{self._prefix}-{self._sequence:08d}"
             temporary = self.directory / f".{stem}.tmp"
             ready = self.directory / f"{stem}.ready"
-            with temporary.open("xb") as stream:
-                stream.write(encoded)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.chmod(temporary, 0o600)
-            os.replace(temporary, ready)
+            stream = temporary.open("xb")
+            try:
+                with stream:
+                    stream.write(encoded)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(temporary, 0o600)
+                os.replace(temporary, ready)
+            except OSError:
+                with suppress(OSError):
+                    temporary.unlink()
+                raise
             self._size_bytes += len(encoded)
             return ready
 
