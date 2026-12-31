@@ -1368,8 +1368,10 @@ class CodexTraceCore {
     const responseId = asString(payload.responseId)
       || `${turn.turnId}:${asNumber(event.timestampMs) || timestampMs}`;
     const spanId = stableSpanId(session.sessionId, turn.turnId, "llm", `usage:${responseId}`);
-    const startTimeMs = turn.lastLlmAt ?? turn.startedAt;
-    turn.lastLlmAt = timestampMs;
+    // A late rollout record keeps its own end time without moving the next span backwards.
+    const previousEnd = turn.lastLlmAt ?? turn.startedAt;
+    const startTimeMs = Math.min(previousEnd, timestampMs);
+    turn.lastLlmAt = Math.max(previousEnd, timestampMs);
     turn.llmSequence += 1;
     await this.append(session, turn, {
       eventId: stableEventId("codex", session.sessionId, turn.turnId, "llm-usage", responseId),
@@ -1648,6 +1650,7 @@ class CodexTraceCore {
           activeSkillSpanId: turn.activeSkillSpanId,
           llmSequence: turn.llmSequence,
           lastSseAt: turn.lastSseAt,
+          lastLlmAt: turn.lastLlmAt,
           lastToolCompletedAt: turn.lastToolCompletedAt,
           parentScope: turn.parentScope,
           unresolvedImplicit: turn.unresolvedImplicit,
@@ -1695,6 +1698,7 @@ class CodexTraceCore {
         turn.llmSequence = Number(rawTurn.llmSequence) || 0;
         turn.lastToolCompletedAt = Number(rawTurn.lastToolCompletedAt) || undefined;
         turn.lastSseAt = Number(rawTurn.lastSseAt) || undefined;
+        turn.lastLlmAt = Number(rawTurn.lastLlmAt) || undefined;
         turn.parentScope = rawTurn.parentScope || session.delegatedParent;
         turn.unresolvedImplicit = Boolean(rawTurn.unresolvedImplicit);
         turn.promptSources = new Set(rawTurn.promptSources || []);

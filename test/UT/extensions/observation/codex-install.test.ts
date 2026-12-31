@@ -256,3 +256,27 @@ test('Codex keeps existing exporter details private and refuses incompatible nes
     assert.ok(!result.reason.includes('private-foreign-token'));
   }
 });
+
+test('late Codex rollout usage keeps the next LLM span anchored across restore', async () => {
+  const { CodexTraceCore } = require(join(root, 'extensions/observation/agent-runtimes/codex/collector/codex-trace-core.cjs'));
+  const start = 1700000000000;
+  const usageSpans: number[][] = [];
+  const usageCollector = () => new CodexTraceCore({ now: () => start + 1000, writer: {
+    async append(event: { kind: string; startTimeMs: number; endTimeMs: number }) {
+      if (event.kind === 'llm') usageSpans.push([event.startTimeMs - start, event.endTimeMs - start]);
+    },
+  } });
+  const usage = (ms: number) => ({
+    eventType: 'rollout_usage', sourceThreadId: 'usage-session', sourceExecutionId: 'usage-turn',
+    timestampMs: start + ms, payload: { responseId: 'response-' + ms, inputTokens: 2, outputTokens: 1 },
+  });
+  const initial = usageCollector();
+  await initial.processHook({ session_id: 'usage-session', turn_id: 'usage-turn',
+    hook_event_name: 'UserPromptSubmit', timestamp_ms: start, prompt: 'check' });
+  await initial.processLifecycleEvent(usage(500));
+  await initial.processLifecycleEvent(usage(300));
+  const resumed = usageCollector();
+  resumed.restore(JSON.parse(JSON.stringify(initial.snapshot())));
+  await resumed.processLifecycleEvent(usage(800));
+  assert.deepEqual(usageSpans, [[0, 500], [300, 300], [500, 800]]);
+});
