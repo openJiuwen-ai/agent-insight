@@ -97,8 +97,11 @@ export function pickGranularity(window: WindowKind, from: Date, to: Date, policy
 /** 生成锚定在 `to`、回溯 count 个桶的起点（hour 对齐整点，day/week 对齐到日）。 */
 function bucketStarts(plan: BucketPlan, from: Date, to: Date, window: WindowKind): Date[] {
     const anchor = new Date(to.getTime() - 1);
-    if (plan.granularity === 'hour') anchor.setMinutes(0, 0, 0);
-    else anchor.setHours(0, 0, 0, 0);
+    if (plan.granularity === 'hour') {
+        // 本地 setMinutes 在回拨的重复小时会选中较早的时刻，按实际经过的毫秒回退到整点。
+        const elapsedMs = (anchor.getMinutes() * 60 + anchor.getSeconds()) * 1000 + anchor.getMilliseconds();
+        anchor.setTime(anchor.getTime() - elapsedMs);
+    } else anchor.setHours(0, 0, 0, 0);
     const starts: Date[] = [];
     for (let i = plan.count - 1; i >= 0; i--) {
         starts.push(new Date(anchor.getTime() - i * plan.stepMs));
